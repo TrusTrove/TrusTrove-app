@@ -377,9 +377,7 @@ test.describe("Notification bell, persistence and preferences", () => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.goto("/");
 
-    await page
-      .getByRole("button", { name: /open navigation menu/i })
-      .click();
+    await page.getByRole("button", { name: /open navigation menu/i }).click();
     await openBell(page);
 
     const box = await dropdown(page).boundingBox();

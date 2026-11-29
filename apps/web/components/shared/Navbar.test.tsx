@@ -176,7 +176,8 @@ describe("Navbar testnet USDC faucet link", () => {
     renderNavbar();
     const link = screen.getByRole("link", { name: /get testnet usdc/i });
     expect(link).toHaveAttribute("href", "https://demo.stellar.org");
-    expect(link.closest(".hidden")).toBeNull();
+    expect(link).toBeVisible();
+    expect(link.parentElement).not.toHaveClass("hidden");
   });
 
   it("renders the faucet link and balances in the mobile menu when USDC is unavailable", () => {

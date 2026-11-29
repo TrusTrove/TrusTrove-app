@@ -83,7 +83,9 @@ export async function checkPoolBalanceCommand(
     console.log(`RPC URL: ${config.sorobanRpcUrl}`);
     console.log(`Network: ${config.networkPassphrase}`);
     console.log(`Pool contract: ${poolContractId}`);
-    console.log(`totalDeposits: ${formatUsdc(stats.totalDeposits)} ${assetCode}`);
+    console.log(
+      `totalDeposits: ${formatUsdc(stats.totalDeposits)} ${assetCode}`,
+    );
     console.log(
       `availableLiquidity: ${formatUsdc(stats.availableLiquidity)} ${assetCode}`,
     );
