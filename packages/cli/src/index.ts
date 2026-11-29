@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
-import { Command } from "commander";
-import {
-  checkPoolBalanceCommand,
-  POOL_CONTRACT_ID_ENV_VARS,
-  type CheckPoolBalanceOptions,
-} from "./commands/check-pool-balance.js";
-import { registerListInvoicesCommand } from "./commands/list-invoices.js";
+import { createProgram } from "./program.js";
 
 function readVersion(): string {
   try {
@@ -46,5 +39,6 @@ program
   });
 
 registerListInvoicesCommand(program);
+const program = createProgram();
 
 await program.parseAsync(process.argv);
