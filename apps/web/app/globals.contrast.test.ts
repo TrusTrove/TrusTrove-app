@@ -7,12 +7,14 @@ type TokenMap = Record<string, Hsl>;
 
 function parseThemeBlock(css: string, selector: string): TokenMap {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = css.match(new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`));
+  const pattern = new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`);
+  const match = css.match(pattern);
   if (!match) {
     throw new Error(`Could not find ${selector} block in globals.css`);
   }
   const tokens: TokenMap = {};
-  const varRegex = /(--[a-z0-9-]+)\s*:\s*([0-9.]+)\s+([0-9.]+)%\s+([0-9.]+)%\s*;/gi;
+  const varRegex =
+    /(--[a-z0-9-]+)\s*:\s*([0-9.]+)\s+([0-9.]+)%\s+([0-9.]+)%\s*;/gi;
   let m: RegExpExecArray | null;
   while ((m = varRegex.exec(match[1])) !== null) {
     tokens[m[1]] = [Number(m[2]), Number(m[3]), Number(m[4])];
