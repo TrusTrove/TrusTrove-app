@@ -86,8 +86,8 @@ describe("checkPoolBalanceCommand", () => {
     expect(mockGetStats).toHaveBeenCalledWith(PUBLIC_KEY, POOL_CONTRACT_ID);
 
     const output = logSpy.mock.calls.flat().join("\n");
-    expect(output).toContain("RPC URL: https://soroban-testnet.stellar.org");
-    expect(output).toContain("Network: Test SDF Network ; September 2015");
+    expect(output).toContain("Network: testnet");
+    expect(output).toContain("RPC: https://soroban-testnet.stellar.org");
     expect(output).toContain(`Pool contract: ${POOL_CONTRACT_ID}`);
     expect(output).toContain("totalDeposits: 150.00 USDC");
     expect(output).toContain("availableLiquidity: 90.00 USDC");
@@ -107,9 +107,9 @@ describe("checkPoolBalanceCommand", () => {
     });
 
     expect(errorSpy).toHaveBeenCalledWith(
-      "Failed to fetch pool stats: bad public key",
+      "Error: Failed to fetch pool stats: bad public key",
     );
-    expect(process.exitCode).toBe(1);
+    expect(process.exitCode).toBe(2);
   });
 
   it("fails clearly when no public key is provided", async () => {
@@ -121,7 +121,7 @@ describe("checkPoolBalanceCommand", () => {
     });
 
     expect(errorSpy).toHaveBeenCalledWith(
-      "Missing public key. Provide --public-key or set TRUSTTROVE_PUBLIC_KEY.",
+      "Error: Missing public key. Provide --public-key or set TRUSTTROVE_PUBLIC_KEY.",
     );
     expect(mockGetStats).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
@@ -218,7 +218,7 @@ describe("checkPoolBalanceCommand", () => {
       await checkPoolBalanceCommand({ poolContractId: POOL_CONTRACT_ID });
 
       expect(errorSpy).toHaveBeenCalledWith(
-        "Missing public key. Provide --public-key or set TRUSTTROVE_PUBLIC_KEY.",
+        "Error: Missing public key. Provide --public-key or set TRUSTTROVE_PUBLIC_KEY.",
       );
       expect(mockGetStats).not.toHaveBeenCalled();
       expect(process.exitCode).toBe(1);
@@ -256,8 +256,8 @@ describe("checkPoolBalanceCommand", () => {
       });
       expect(mockGetStats).toHaveBeenCalledWith(PUBLIC_KEY, POOL_CONTRACT_ID);
       const output = logSpy.mock.calls.flat().join("\n");
-      expect(output).toContain("RPC URL: https://rpc.flag.example");
-      expect(output).toContain("Network: Flag Network");
+      expect(output).toContain("RPC: https://rpc.flag.example");
+      expect(output).toContain("Network passphrase: Flag Network");
     });
   });
 });

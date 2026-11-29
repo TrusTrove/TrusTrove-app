@@ -75,6 +75,7 @@ export function useWallet() {
     balances,
     loading: balancesLoading,
     error: balancesError,
+    isOffline: balancesIsOffline,
     refetch: refetchBalances,
   } = useBalances();
 
@@ -185,6 +186,8 @@ export function useWallet() {
     disconnect();
   };
 
+  const canSign = connected && !error && network === EXPECTED_NETWORK;
+
   return {
     address,
     connected,
@@ -194,9 +197,11 @@ export function useWallet() {
     loading,
     error,
     errorCode,
+    canSign,
     balances,
     balancesLoading,
     balancesError,
+    balancesIsOffline,
     refetchBalances,
   };
 }
