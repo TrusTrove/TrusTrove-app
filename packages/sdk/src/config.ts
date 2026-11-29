@@ -1,4 +1,4 @@
-import { BASE_FEE, Networks, rpc } from "@stellar/stellar-sdk";
+import { BASE_FEE, Networks, rpc, StrKey } from "@stellar/stellar-sdk";
 
 export const DEFAULT_TX_TIMEOUT_SECONDS = 30;
 export const DEFAULT_TX_POLL_MAX_ATTEMPTS = 30;
@@ -19,7 +19,6 @@ const MAX_TX_POLL_INTERVAL_MS = 60_000;
 const MAX_RETRY_MAX_ATTEMPTS = 20;
 const MAX_RETRY_BASE_DELAY_MS = 60_000;
 const MAX_ALLOWANCE_EXPIRY_LEDGERS = 10_000_000;
-import { Networks, rpc, StrKey } from "@stellar/stellar-sdk";
 
 export const DEFAULT_NETWORK = Object.freeze({
   network:
@@ -168,7 +167,12 @@ function validateIntRange(
   }
 }
 
-export function configureSDK(config: Partial<SDKConfig>) {
+export function configureSDK(
+  config: Partial<Omit<SDKConfig, "contractIds" | "usdc">> & {
+    contractIds?: Partial<SDKConfig["contractIds"]>;
+    usdc?: Partial<SDKConfig["usdc"]>;
+  },
+) {
   validateIntRange(
     "txTimeoutSeconds",
     config.txTimeoutSeconds,
@@ -206,12 +210,7 @@ export function configureSDK(config: Partial<SDKConfig>) {
     1,
     MAX_ALLOWANCE_EXPIRY_LEDGERS,
   );
-export function configureSDK(
-  config: Partial<Omit<SDKConfig, "contractIds" | "usdc">> & {
-    contractIds?: Partial<SDKConfig["contractIds"]>;
-    usdc?: Partial<SDKConfig["usdc"]>;
-  },
-) {
+
   for (const [name, address] of Object.entries(config.contractIds ?? {})) {
     if (
       address !== undefined &&

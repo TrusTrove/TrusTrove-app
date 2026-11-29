@@ -21,7 +21,6 @@ import {
   getSorobanServer,
   type SDKConfig,
 } from "./config.js";
-import { getConfig, getSorobanServer, type SDKConfig } from "./config.js";
 
 const signTransactionFn =
   (
@@ -455,6 +454,8 @@ export class BaseContractClient {
       .addOperation(this.contract.call(method, ...args))
       .setTimeout(config.txTimeoutSeconds ?? DEFAULT_TX_TIMEOUT_SECONDS)
       .build();
+  }
+
   /**
    * The SDK config this client reads through. When the client was constructed
    * with an explicit network, its RPC URL and passphrase take precedence over

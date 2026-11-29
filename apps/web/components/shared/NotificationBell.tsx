@@ -83,7 +83,6 @@ export function NotificationBell({
           role="dialog"
           aria-modal="true"
           aria-label={t("panelLabel")}
-          className="absolute right-0 md:right-auto md:left-auto mt-2 w-80 max-h-96 overflow-y-auto bg-card border border-border rounded-lg shadow-2xl z-50 p-2 flex flex-col gap-2 origin-top-right md:origin-top"
           className={`absolute ${
             align === "left"
               ? "left-0 right-auto origin-top-left"

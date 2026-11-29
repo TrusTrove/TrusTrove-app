@@ -144,9 +144,13 @@ describe("NotificationBell", () => {
 
     expect(within(items[0]).getByText("Unread")).toBeDefined();
     expect(within(items[1]).queryByText("Unread")).toBeNull();
+  });
+
   it("anchors left and uses a viewport-capped width when align='left'", () => {
     const { container } = render(
-      <NotificationBell notifications={[]} align="left" />,
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <NotificationBell notifications={[]} align="left" />
+      </NextIntlClientProvider>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
