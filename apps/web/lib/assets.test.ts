@@ -8,6 +8,7 @@ import {
   numberToStroops,
   stroopsToNumber,
 } from "./assets";
+import { USDC_ISSUER } from "./env";
 
 describe("asset helpers", () => {
   it("formats default and asset-specific amounts", () => {
@@ -33,6 +34,8 @@ describe("asset helpers", () => {
     ]);
     expect(ASSET_INFO.USDC).toMatchObject({
       type: "USDC",
+      code: "USDC",
+      label: "USDC",
       isNative: false,
       decimals: 7,
     });
