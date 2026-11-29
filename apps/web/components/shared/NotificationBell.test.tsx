@@ -43,9 +43,7 @@ describe("NotificationBell", () => {
   });
 
   it("renders unread count and items", () => {
-    const mockNotifs = [
-      makeNotif("1", false, { message: "New invoice" }),
-    ];
+    const mockNotifs = [makeNotif("1", false, { message: "New invoice" })];
 
     renderBell(mockNotifs);
 
@@ -72,9 +70,7 @@ describe("NotificationBell", () => {
 
   it("exposes unread count in the button aria-label for 0, 1, and multiple unread items", () => {
     const { rerender } = renderBell([makeNotif("1", true)]);
-    expect(
-      screen.getByRole("button", { name: "Notifications" }),
-    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Notifications" })).toBeDefined();
 
     rerender(
       <NextIntlClientProvider locale="en" messages={messages}>
@@ -127,7 +123,9 @@ describe("NotificationBell", () => {
     expect(dialog).toBeDefined();
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(button.getAttribute("aria-controls")).toBe(dialog.getAttribute("id"));
+    expect(button.getAttribute("aria-controls")).toBe(
+      dialog.getAttribute("id"),
+    );
   });
 
   it("renders notifications as a list with visually hidden Unread text only on unread items", () => {
