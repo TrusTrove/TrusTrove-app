@@ -62,7 +62,7 @@ export function PoolMaturityDistributionChart({
   const invoicesQuery = useQuery({
     queryKey: ["invoices", "maturityDistribution"],
     queryFn: async () =>
-      (await getInvoices()).data as unknown as MaturityDistributionItem[],
+      (await invoices()).data as unknown as MaturityDistributionItem[],
     enabled: invoicesProp === undefined,
     staleTime: 60000,
     retry: 2,
