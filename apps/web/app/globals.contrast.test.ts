@@ -75,12 +75,9 @@ describe("globals.css WCAG AA theme contrast", () => {
     },
   );
 
-  it.each(REQUIRED_AA_PAIRS)(
-    "dark theme %s on %s meets >= 4.5:1",
-    (fg, bg) => {
-      expect(dark[fg]).toBeDefined();
-      expect(dark[bg]).toBeDefined();
-      expect(contrastRatio(dark[fg], dark[bg])).toBeGreaterThanOrEqual(4.5);
-    },
-  );
+  it.each(REQUIRED_AA_PAIRS)("dark theme %s on %s meets >= 4.5:1", (fg, bg) => {
+    expect(dark[fg]).toBeDefined();
+    expect(dark[bg]).toBeDefined();
+    expect(contrastRatio(dark[fg], dark[bg])).toBeGreaterThanOrEqual(4.5);
+  });
 });
