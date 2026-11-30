@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import React from "react";
 import { render, screen, fireEvent, within } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import { NotificationBell } from "./NotificationBell";
 import messages from "@/messages/en.json";
@@ -33,7 +34,7 @@ function makeNotif(
 }
 
 describe("NotificationBell", () => {
-  it("renders empty state", () => {
+it("renders empty state", () => {
     renderBell([]);
     const button = screen.getByRole("button", { name: /^Notifications$/i });
     expect(button).toBeDefined();
@@ -43,18 +44,30 @@ describe("NotificationBell", () => {
   });
 
   it("renders unread count and items", () => {
-    const mockNotifs = [makeNotif("1", false, { message: "New invoice" })];
+    const notifications = [
+      makeNotif("1", false, {
+        type: "InvoiceCreated",
+        invoiceId: "inv_1",
+        message: "Invoice created",
+      }),
+      makeNotif("2", false, {
+        type: "InvoiceFunded",
+        invoiceId: "inv_2",
+        message: "Invoice funded",
+      }),
+    ];
 
-    renderBell(mockNotifs);
+    renderBell(notifications);
 
     const button = screen.getByRole("button", {
-      name: "Notifications, 1 unread",
+      name: "Notifications, 2 unread",
     });
     fireEvent.click(button);
 
-    expect(screen.getByText("1 new")).toBeDefined();
-    expect(screen.getByText("Invoice Created")).toBeDefined();
-    expect(screen.getByText("New invoice")).toBeDefined();
+    // Check count and content
+    expect(screen.getByText("2 new")).toBeDefined();
+    expect(screen.getByText("InvoiceCreated")).toBeDefined();
+    expect(screen.getByText("Invoice created")).toBeDefined();
     expect(screen.getByText(/m ago/)).toBeDefined();
   });
 
@@ -62,10 +75,13 @@ describe("NotificationBell", () => {
     const onOpen = vi.fn();
     renderBell([], onOpen);
 
-    const button = screen.getByRole("button", { name: "Notifications" });
-    fireEvent.click(button);
+const bellButton = screen.getByRole("button", { name: "Notifications" });
+    fireEvent.click(bellButton);
+    expect(bellButton).toBeInTheDocument();
 
+    fireEvent.click(bellButton);
     expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("2 new")).toBeInTheDocument();
   });
 
   it("exposes unread count in the button aria-label for 0, 1, and multiple unread items", () => {

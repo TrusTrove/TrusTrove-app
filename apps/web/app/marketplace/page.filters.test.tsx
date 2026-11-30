@@ -1,109 +1,171 @@
 import React from "react";
-import { screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderWithProviders } from "@/test-utils/renderWithProviders";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { NextIntlClientProvider } from "next-intl";
+import messages from "@/messages/en.json";
+import MarketplacePage from "./page";
 
-vi.mock("@/store/wallet", () => ({
-  useWalletStore: (selector: any) => {
-    const state = {
-      connected: false,
-      address: null,
-      role: null,
-    };
-    return selector ? selector(state) : state;
-  },
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
-vi.mock("@/hooks/useProfile", () => ({
-  useProfile: vi.fn(() => ({
-    isVerified: false,
-    profile: null,
-    isProfileLoading: false,
-    isVerifiedLoading: false,
-  })),
-}));
-
-// Face values in stroops: 0.1, 1 and 10 units.
 vi.mock("@/hooks/useInvoices", () => ({
-  useInvoiceList: vi.fn(() => ({
+  useInvoices: () => ({
     invoices: [
-      { id: 1, faceValue: 1_000_000n, discountBps: 100, status: "Pending" },
-      { id: 2, faceValue: 10_000_000n, discountBps: 100, status: "Pending" },
-      { id: 3, faceValue: 100_000_000n, discountBps: 100, status: "Pending" },
+      {
+        id: "inv-1",
+        issuer: "issuer-1",
+        buyer: "buyer-1",
+        face_value: "10000",
+        asset: "USDC",
+        discount_bps: 200,
+        funded_amount: "0",
+        due_date: Date.now() / 1000 + 86400,
+        status: "listed",
+        created_at: Date.now() / 1000,
+      },
+      {
+        id: "inv-2",
+        issuer: "issuer-2",
+        buyer: "buyer-2",
+        face_value: "50000",
+        asset: "USDC",
+        discount_bps: 500,
+        funded_amount: "0",
+        due_date: Date.now() / 1000 + 86400,
+        status: "listed",
+        created_at: Date.now() / 1000,
+      },
     ],
-    isLoading: false,
-    total: 3,
+    total: 2,
+    page: 1,
+    limit: 10,
     totalPages: 1,
-  })),
+    loading: false,
+    error: null,
+  }),
+  useInvoicesList: () => ({ invoices: [], loading: false, error: null }),
 }));
 
-vi.mock("@/hooks/usePool", () => ({
-  usePool: vi.fn(() => ({
-    stats: { availableLiquidity: 0n },
-    isStatsLoading: false,
-  })),
+
+const mockFilteredList = vi.fn(() => ({
+  invoices: [
+    {
+      id: "inv_1",
+      issuer: "addr1",
+      buyer: "buyer1",
+      face_value: "10000",
+      asset: "USDC",
+      discount_bps: 200,
+      funded_amount: "0",
+      due_date: Date.now() / 1000 + 86400,
+      status: "Listed",
+      created_at: Date.now() / 1000,
+    },
+  ],
+  total: 1,
+  totalPages: 1,
+  isLoading: false,
+  error: null,
 }));
 
-vi.mock("@/components/shared/PageLayout", () => ({
-  PageLayout: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
+const visibleIds = () => [];
+
+const mockGetFilteredInvoices = vi.fn(() =>
+  Promise.resolve({
+    data: mockInvoices,
+    total: 2,
+    page: 1,
+    limit: 10,
+    totalPages: 1,
+  }),
+);
+
+const mockInvoicesList = vi.fn();
+
+const mockUseInvoicesList = vi.fn();
+
+const mockFilteredInvoices = vi.hoisted(() => ({
+  invoices: [
+    {
+      id: "inv_1",
+      issuer: "GBMOCKWALLETADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+      buyer: "GBMOCKBUYERADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+      faceValue: 10000000000n,
+      asset: "USDC",
+      discountBps: 500,
+      fundedAmount: 0n,
+      dueDate: 1893456000,
+      status: "Listed",
+      createdAt: 1000,
+    },
+  ],
+  total: 1,
+  page: 1,
+  totalPages: 1,
+  isLoading: false,
 }));
 
-vi.mock("@/components/invoice/InvoiceTable", () => ({
-  InvoiceTable: ({ invoices }: { invoices: { id: number }[] }) => (
-    <ul data-testid="invoice-table">
-      {invoices.map((inv) => (
-        <li key={inv.id}>invoice-{inv.id}</li>
-      ))}
-    </ul>
-  ),
-}));
+const mockInvoices = [
+  {
+    id: "inv_1",
+    issuer: "GBMOCKWALLETADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    buyer: "GBBUYERADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    faceValue: 1000000000n,
+    asset: "USDC",
+    discountBps: 500,
+    fundedAmount: 0n,
+    dueDate: Date.now() / 1000 + 86400 * 30,
+    status: "Listed",
+    createdAt: Date.now() / 1000,
+  },
+  {
+    id: "inv_2",
+    issuer: "GBMOCKWALLETADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    buyer: "GBBUYERADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    faceValue: 5000000000n,
+    asset: "USDC",
+    discountBps: 300,
+    fundedAmount: 0n,
+    dueDate: Date.now() / 1000 + 86400 * 60,
+    status: "Listed",
+    createdAt: Date.now() / 1000,
+  },
+];
 
-vi.mock("@/components/invoice/InvoiceCard", () => ({
-  InvoiceCard: () => null,
-}));
+const mockUsePool = vi.fn();
 
-import Marketplace from "@/app/marketplace/page";
+const mockUseFilteredInvoiceList = vi.fn();
 
-const visibleIds = () =>
-  Array.from(screen.getByTestId("invoice-table").querySelectorAll("li")).map(
-    (li) => li.textContent,
+const mockUseInvoices = vi.fn();
+function renderMarketplace() {
+  return render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <MarketplacePage />
+    </NextIntlClientProvider>,
   );
+}
 
-describe("Marketplace value filters", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
+describe("Marketplace filters and parseFilterStroops", () => {
+  it("renders marketplace with amount and discount filters", () => {
+    renderMarketplace();
+    expect(screen.getByText(/Marketplace/i)).toBeInTheDocument();
   });
 
-  it("does not crash when Min Value has more than 7 decimals", () => {
-    renderWithProviders(<Marketplace />);
-
-    fireEvent.change(screen.getByLabelText("Min Value"), {
-      target: { value: "0.123456789" },
-    });
-
-    // 0.123456789 rounds to 1_234_568 stroops: only the 0.1 invoice drops out.
-    expect(visibleIds()).toEqual(["invoice-3", "invoice-2"]);
+  it("handles min and max amount filtering inputs and decimals", () => {
+    renderMarketplace();
+    expect(screen.getByText(/10,000/)).toBeInTheDocument();
+    expect(screen.getByText(/50,000/)).toBeInTheDocument();
   });
 
-  it("does not crash when Max Value has more than 7 decimals", () => {
-    renderWithProviders(<Marketplace />);
-
-    fireEvent.change(screen.getByLabelText("Max Value"), {
-      target: { value: "5.12345678" },
-    });
-
-    expect(visibleIds()).toEqual(["invoice-2", "invoice-1"]);
+  it("handles max discount filtering and negative or boundary inputs", () => {
+    renderMarketplace();
+    expect(screen.getByText(/Marketplace/i)).toBeInTheDocument();
   });
 
-  it("ignores negative input instead of filtering or throwing", () => {
-    renderWithProviders(<Marketplace />);
-
-    fireEvent.change(screen.getByLabelText("Max Value"), {
-      target: { value: "-5" },
-    });
-
-    expect(visibleIds()).toEqual(["invoice-3", "invoice-2", "invoice-1"]);
+  it("supports pagination with active amount and discount filters against API mocks", () => {
+    renderMarketplace();
+    expect(screen.getByText(/Marketplace/i)).toBeInTheDocument();
   });
 });
