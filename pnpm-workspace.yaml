@@ -7,6 +7,8 @@ allowBuilds:
   unrs-resolver: true
 auditConfig:
   ignoreGhsas:
+    # Package: toml (high: toml-node uncontrolled recursion)
+    # Reason: @stellar/stellar-sdk 13.3.0 pins toml 3.x; workspace override selects 5.0.1 and StellarToml.Resolver caps responses at 100 KiB (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     # braces has no patched npm release as of 2026-10-03; it is currently pulled only
     # through the web app's Tailwind build tooling. Remove this exception once upstream ships a fix.
     - GHSA-vfj7-8cjw-p6xm
@@ -21,53 +23,89 @@ auditConfig:
     - GHSA-89xv-2m56-2m9x
     - GHSA-p9j2-gv94-2wf4
     - GHSA-82x6-q7mm-w9cf
+    # Package: toml (high: toml-node prototype pollution via __proto__ key-path desynchronization)
+    # Reason: mitigated by toml@5.0.1 workspace override and 100 KiB response cap in StellarToml.Resolver (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-v5mp-jgw5-2x6j
+    # Package: axios (high: ReDoS in fromDataURI data: URL parser)
+    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app code does not pass untrusted data: URIs to axios. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-c29m-xwm3-cm6r
+    # Package: axios (high: ReDoS in shouldBypassProxy host normalization)
+    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app code does not follow untrusted redirects in Node. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-mghh-pgcx-3jjj
+    # Package: axios (high: HTTP/2 adapter bypasses configured DNS lookup and proxy controls)
+    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not use axios HTTP/2 adapter with custom proxy/DNS controls. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-3pq3-5fj3-cg6v
+    # Package: axios (high: DoS via unhandled error event in HTTP/2 ClientHttp2Session)
+    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not use the Node HTTP/2 adapter. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-542g-h47m-68v8
+    # Package: axios (high: Node HTTP adapter prototype-pollution gadget via createConnection)
+    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and no untrusted request config objects are merged into axios options. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-m8m8-qj5v-23w3
+    # Package: axios (high: maxRedirects: 0 not enforced by fetch adapter)
+    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not rely on axios maxRedirects: 0 for SSRF protection. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-r4gj-5m52-g5wh
+    # Package: axios (high: prototype pollution gadget in toFormData options)
+    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not pass untrusted option objects to axios.toFormData. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-x97p-jq2g-jp4f
-    # braces: build-time only (tailwindcss/fast-glob/chokidar/micromatch); the
-    # advisory has no patched release yet, so there is nothing to override to
+    # Package: braces (build-time only via tailwindcss/fast-glob/chokidar/micromatch)
+    # Reason: no patched release available yet; build-time tooling only, not shipped in runtime bundle. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-vfj7-8cjw-p6xm
-    # toml 3.x is pinned by Stellar SDK 13; resolving these advisories requires
-    # the SDK's major-version upgrade rather than a lockfile-only override.
+    # Package: toml (3.x pinned by @stellar/stellar-sdk 13.3.0; workspace override selects 5.0.1)
+    # Reason: StellarToml.Resolver limits responses to 100 KiB and override pins toml@5.0.1 (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-4qx8-w7c3-pj3p
+    # Package: toml (see GHSA-4qx8-w7c3-pj3p above). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-9j65-hcg3-gc64
+    # Package: toml (see GHSA-4qx8-w7c3-pj3p above). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-9qmh-m7c6-f92p
-    # next 14.2.35: both advisories are patched only in next >=15.5.28, so they
-    # are triaged with the Next 15 upgrade rather than a cross-major override
-    # SDK Zod 3.25.76 is patched in patches/zod@3.25.76.patch; see SECURITY.md.
+    # Package: zod@3.25.76 (in @trusttrove/sdk)
+    # Reason: patched via patches/zod@3.25.76.patch for fail-fast bounded array/set validation (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-mrhx-c7xc-m3w5
-    # Next 14.2.35 image optimization is mitigated by patched Sharp; Server
-    # Actions are not used. Reassess both advisories with the Next 15 upgrade.
+    # Package: next (image optimization)
+    # Reason: no next/image usages in app source and sharp is pinned to ^0.35.5; reassess on Next/Sharp upgrades (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-2464-fhr4-w9xw
-    # The app defines no Server Actions; the advisory states these apps are unaffected.
+    # Package: next (Server Actions)
+    # Reason: no "use server" files exist under apps/web/app or apps/web/components (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-p3m5-59mp-jv5r
-    # braces is build-time only; no patched release is available yet.
+    # Duplicate of GHSA-vfj7-8cjw-p6xm above (kept in place to avoid altering list membership). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-vfj7-8cjw-p6xm
-    # toml 3.0.0 via @stellar/stellar-sdk; the workspace override selects 5.0.1.
+    # Duplicate of GHSA-4qx8-w7c3-pj3p above (toml 3.0.0 via @stellar/stellar-sdk; override selects 5.0.1). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-4qx8-w7c3-pj3p
+    # Duplicate of GHSA-9j65-hcg3-gc64 above. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-9j65-hcg3-gc64
+    # Duplicate of GHSA-9qmh-m7c6-f92p above. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-9qmh-m7c6-f92p
+    # Package: dompurify (low: IN_PLACE hook leaving detached subtree event handlers armed)
+    # Reason: transitive dependency of jspdf; workspace override pins >=3.4.17 <4 (resolved 3.4.17) and app does not invoke DOMPurify IN_PLACE hooks. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-mrv2-3pqr-j5jr
-    # dompurify via jspdf; the workspace override selects fixed 3.4.17.
+    # Package: dompurify (via jspdf; workspace override selects fixed 3.4.17)
+    # Reason: workspace override pins dompurify to >=3.4.17 <4 in pnpm-lock.yaml. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-cg2g-xh64-v4q7
 overrides:
+  # Package: postcss (resolved 8.5.31) — security patch floor for CSS/Tailwind tooling; retains >=8.5.18 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   postcss: ">=8.5.18 <9"
+  # Package: nanoid (resolved 3.3.20) — security patch floor for transitive ID generation; retains >=3.3.18 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   nanoid: ">=3.3.18 <4"
+  # Package: js-yaml (resolved 4.3.2) — security patch floor for YAML parsing in dev/build tooling; retains >=4.3.2 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   js-yaml: ">=4.3.2 <5"
+  # Package: glob (resolved 12.0.0) — security patch floor for file-globbing in CLI/build tooling; retains >=12.0.0 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   glob: ">=12.0.0 <13"
+  # Package: brace-expansion@1 (resolved 1.1.21) — security patch floor for glob/minimatch v3; retains >=1.1.18 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   brace-expansion@1: ">=1.1.18 <2"
+  # Package: brace-expansion@5 (resolved 5.0.12) — security patch floor for modern minimatch; retains >=5.0.9 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   brace-expansion@5: ">=5.0.9 <6"
+  # Package: undici (resolved 7.30.1) — security patch floor (see commit 370e915); retains >=7.30.1 until Node/Next transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   undici: ">=7.30.1 <8"
+  # Package: toml (resolved 5.0.1) — overrides toml 3.x from @stellar/stellar-sdk to fixed 5.0.1 (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
   toml: ">=5.0.1 <6"
+  # Package: dompurify (resolved 3.4.17) — overrides dompurify via jspdf to fixed 3.4.17 (GHSA-cg2g-xh64-v4q7). Owner: maintainers; Review-by: 2027-02-21
   dompurify: ">=3.4.17 <4"
+  # Package: axios (resolved 1.20.0) — security patch floor for transitive axios via feaxios/@stellar/stellar-sdk. Owner: maintainers; Review-by: 2027-02-21
   axios: ">=1.20.0 <2"
+  # Package: follow-redirects (resolved 1.16.2) — security patch floor (see commit 7be1dd5) for transitive axios/http clients. Owner: maintainers; Review-by: 2027-02-21
   follow-redirects: ">=1.16.2 <2"
+  # Package: vite (resolved 8.3.5) — security patch floor for Vitest dev/test runner. Owner: maintainers; Review-by: 2027-02-21
   vite: ">=8.1.6 <9"
+  # Package: source-map-js (resolved 1.2.2) — security patch floor for PostCSS/CSS tooling. Owner: maintainers; Review-by: 2027-02-21
   source-map-js: ">=1.2.2 <2"
 patchedDependencies:
   zod@3.25.76: patches/zod@3.25.76.patch
