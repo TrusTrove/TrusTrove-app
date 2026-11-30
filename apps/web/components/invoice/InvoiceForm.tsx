@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import { useInvoiceActions } from "@/hooks/useInvoices";
 import { Button } from "@/components/ui/button";
 import { ShieldAlert, PlusCircle } from "lucide-react";
@@ -10,8 +10,11 @@ import { AmountInput } from "@/components/shared/AmountInput";
 import { useWalletStore } from "@/store/wallet";
 import { DatePicker } from "@/components/ui/date-picker";
 import { getErrorMessage } from "@/lib/errors";
+import { updateInvoiceStatus } from "@/lib/api";
 
-const invoiceContractID = process.env.NEXT_PUBLIC_INVOICE_CONTRACT_ID || "";
+import { CONTRACT_IDS } from "@/lib/env";
+
+const invoiceContractID = CONTRACT_IDS.invoice;
 
 const getStellarSdk = () => import("@stellar/stellar-sdk");
 const getTrustroveSdk = () => import("@trusttrove/sdk");
@@ -26,28 +29,26 @@ interface InvoiceFormProps {
  * from presenting the invoice as waiting for a listing transaction forever.
  */
 async function cancelCreatedInvoice(invoiceId: string) {
-  const response = await fetch(
-    `/api/invoices/${encodeURIComponent(invoiceId)}/status`,
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "Cancelled" }),
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(`Invoice cleanup failed (${response.status})`);
-  }
+  await updateInvoiceStatus(invoiceId, "Cancelled");
 }
 
 export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   const { createInvoice, isCreating, listInvoice } = useInvoiceActions();
   const address = useWalletStore((s) => s.address);
 
+  // Stable, unique ids so the labels/helper text are programmatically linked
+  // to their controls instead of relying on placeholders (#998).
+  const fieldId = useId();
+  const buyerId = `${fieldId}-buyer`;
+  const assetId = `${fieldId}-asset`;
+  const dueDateId = `${fieldId}-due-date`;
+  const dueDateHelpId = `${fieldId}-due-date-help`;
+
   const [buyer, setBuyer] = useState("");
   const [faceValue, setFaceValue] = useState("");
   const [asset, setAsset] = useState<AssetType>("USDC");
   const [dueDate, setDueDate] = useState("");
+  const [documentFingerprint, setDocumentFingerprint] = useState("");
   const [discountBps, setDiscountBps] = useState(200);
   const [immediateList, setImmediateList] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,13 +59,25 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
     () => parseFloat(faceValue.replace(/,/g, "")) || 0,
     [faceValue],
   );
+  const faceValueStroops = useMemo(
+    () => BigInt(Math.floor(parsedValue * 10_000_000)),
+    [parsedValue],
+  );
+  const discountPaidStroops = useMemo(
+    () => (faceValueStroops * BigInt(discountBps)) / 10000n,
+    [faceValueStroops, discountBps],
+  );
+  const payoutStroops = useMemo(
+    () => faceValueStroops - discountPaidStroops,
+    [faceValueStroops, discountPaidStroops],
+  );
   const discountPaid = useMemo(
-    () => parsedValue * (discountBps / 10000),
-    [parsedValue, discountBps],
+    () => Number(discountPaidStroops) / 10_000_000,
+    [discountPaidStroops],
   );
   const payoutAmount = useMemo(
-    () => parsedValue - discountPaid,
-    [parsedValue, discountPaid],
+    () => Number(payoutStroops) / 10_000_000,
+    [payoutStroops],
   );
 
   const handleNextStep = async (event: React.FormEvent) => {
@@ -111,6 +124,13 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       setError("Due date must be within 365 days from today");
       return;
     }
+
+    const trimmedFp = documentFingerprint.trim();
+    if (!trimmedFp) {
+      setError("Please provide document fingerprints (SHA-256 hash)");
+      return;
+    }
+    if (trimmedFp !== documentFingerprint) setDocumentFingerprint(trimmedFp);
 
     setStep(2);
   };
@@ -180,6 +200,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       setBuyer("");
       setFaceValue("");
       setDueDate("");
+      setDocumentFingerprint("");
       setStep(1);
       onSuccess?.();
     } catch (creationOrListingError: unknown) {
@@ -212,6 +233,14 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
 
   return (
     <div className="space-y-5">
+      {error && (
+        <div
+          role="alert"
+          className="p-3 bg-destructive/10 border border-destructive/30 rounded text-destructive text-xs font-mono"
+        >
+          {error}
+        </div>
+      )}
       <div className="flex items-center gap-2 mb-4 border-b border-border/40 pb-3">
         <PlusCircle className="w-4 h-4 text-primary shrink-0" />
         <h2 className="text-sm font-bold font-mono tracking-wider uppercase text-white">
@@ -252,10 +281,14 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       {step === 1 ? (
         <form onSubmit={handleNextStep} className="space-y-4">
           <div className="space-y-1">
-            <label className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider">
+            <label
+              htmlFor={buyerId}
+              className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider"
+            >
               Buyer Wallet Address
             </label>
             <input
+              id={buyerId}
               type="text"
               placeholder="e.g. GBBD47IF6L... (Stellar Public Key)"
               className="w-full bg-[#080c10] border border-border rounded px-3 py-2.5 text-white text-xs font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all min-h-[44px]"
@@ -265,8 +298,8 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
-            <div className="col-span-2 space-y-1">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="min-w-0 space-y-1 sm:col-span-2">
               <AmountInput
                 value={faceValue}
                 onChange={setFaceValue}
@@ -276,11 +309,15 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
                 required
               />
             </div>
-            <div className="space-y-1">
-              <label className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider">
+            <div className="min-w-0 space-y-1">
+              <label
+                htmlFor={assetId}
+                className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider"
+              >
                 Asset
               </label>
               <select
+                id={assetId}
                 value={asset}
                 onChange={(event) => setAsset(event.target.value as AssetType)}
                 className="w-full bg-[#080c10] border border-border rounded px-3 py-2.5 text-white text-xs font-mono min-h-[44px]"
@@ -292,28 +329,54 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
                 ))}
               </select>
             </div>
-            <div className="space-y-1">
-              <label className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider">
+            <div className="min-w-0 space-y-1 sm:col-span-3">
+              <label
+                htmlFor={dueDateId}
+                className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider"
+              >
                 Due Date
               </label>
               <DatePicker
+                id={dueDateId}
+                aria-describedby={dueDateHelpId}
                 value={dueDate}
                 onChange={setDueDate}
                 minDate={new Date()}
               />
-              <span className="text-[10px] font-mono text-slate-500 block mt-1">
+              <span
+                id={dueDateHelpId}
+                className="text-[10px] font-mono text-slate-500 block mt-1"
+              >
                 Select invoice maturity date
               </span>
+            </div>
+            <div className="min-w-0 space-y-1 sm:col-span-3">
+              <label
+                htmlFor={`${fieldId}-fingerprint`}
+                className="block text-[10px] font-bold font-mono text-slate-500 uppercase tracking-wider"
+              >
+                Document Fingerprints
+              </label>
+              <input
+                id={`${fieldId}-fingerprint`}
+                type="text"
+                placeholder="e.g. e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (SHA-256 document hash)"
+                className="w-full bg-[#080c10] border border-border rounded px-3 py-2.5 text-white text-xs font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all min-h-[44px]"
+                value={documentFingerprint}
+                onChange={(event) => setDocumentFingerprint(event.target.value)}
+                required
+              />
             </div>
           </div>
 
           <div className="space-y-2 pt-2 border-t border-border/30">
             <div className="flex justify-between text-[10px] font-mono">
               <span className="text-slate-500 font-bold uppercase tracking-wider">
-                Financing Discount Rate
+                Financing Cost
               </span>
               <span className="text-primary font-bold">
-                {(discountBps / 100).toFixed(2)}% ({discountBps} bps)
+                {discountBps} bps ({(discountBps / 100).toFixed(2)}%) •{" "}
+                {discountPaid.toLocaleString()} {asset}
               </span>
             </div>
             <input
@@ -351,14 +414,17 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
           </div>
 
           {error && (
-            <div className="p-3 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2">
+            <div
+              role="alert"
+              className="p-3 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2"
+            >
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="font-mono">{error}</span>
             </div>
           )}
           <Button
             type="submit"
-            className="w-full bg-primary hover:bg-primary-hover text-black font-bold uppercase tracking-wider text-xs rounded py-2.5 min-h-[44px]"
+            className="w-full bg-primary hover:bg-primary/90 text-black font-bold uppercase tracking-wider text-xs rounded py-2.5 min-h-[44px]"
           >
             REVIEW FINANCING TERMS
           </Button>
@@ -375,7 +441,10 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
             {immediateList && (
               <>
                 <div className="flex justify-between text-rose-400">
-                  <span>Discount ({(discountBps / 100).toFixed(2)}%):</span>
+                  <span>
+                    Discount ({discountBps} bps /{" "}
+                    {(discountBps / 100).toFixed(2)}%):
+                  </span>
                   <span>
                     -{discountPaid.toLocaleString()} {asset}
                   </span>
@@ -396,9 +465,18 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
               <span className="text-slate-500">Due Date:</span>
               <span className="text-white">{dueDate}</span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Document Fingerprints:</span>
+              <span className="text-white font-mono text-[10px] truncate max-w-[180px]">
+                {documentFingerprint}
+              </span>
+            </div>
           </div>
           {error && (
-            <div className="p-3 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2">
+            <div
+              role="alert"
+              className="p-3 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2"
+            >
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="font-mono">{error}</span>
             </div>
@@ -414,11 +492,12 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
                 setStep(1);
               }}
             >
-              BACK
+              BACK TO EDIT
             </Button>
             <Button
               type="button"
-              className="flex-1 bg-primary hover:bg-primary-hover text-black font-bold"
+              data-testid="create-invoice-submit"
+              className="flex-1 bg-primary hover:bg-primary/90 text-black font-bold uppercase tracking-wider text-xs rounded py-2.5 min-h-[44px]"
               disabled={isBusy}
               onClick={handleCreate}
             >
@@ -426,7 +505,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
                 ? "LISTING..."
                 : isCreating
                   ? "CREATING..."
-                  : "CREATE INVOICE"}
+                  : "Create Invoice"}
             </Button>
           </div>
         </div>

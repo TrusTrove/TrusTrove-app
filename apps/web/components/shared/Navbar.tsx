@@ -18,7 +18,14 @@ import {
   ExternalLink,
   Menu,
   X,
+  Settings,
+  LayoutDashboard,
+  Factory,
+  BarChart3,
+  BarChart2,
+  User,
   Compass,
+  ShoppingBag,
 } from "lucide-react";
 import { NotificationBell } from "./NotificationBell";
 import { OnboardingTour } from "./OnboardingTour";
@@ -39,12 +46,14 @@ function isRole(value: string): value is Role {
 }
 
 const NAV_ITEMS = [
-  { key: "dashboard", href: "/dashboard" },
-  { key: "lp", href: "/lp" },
-  { key: "marketplace", href: "/marketplace" },
-  { key: "analytics", href: "/analytics" },
-  { key: "profile", href: "/profile" },
-  { key: "help", href: "/help" },
+  { key: "dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { key: "buyer", href: "/buyer", icon: ShoppingBag },
+  { key: "lp", href: "/lp", icon: Factory },
+  { key: "marketplace", href: "/marketplace", icon: BarChart2 },
+  { key: "analytics", href: "/analytics", icon: BarChart3 },
+  { key: "profile", href: "/profile", icon: User },
+  { key: "settings", href: "/settings", icon: Settings },
+  { key: "help", href: "/help", icon: Compass },
 ] as const;
 
 function formatAmount(value: string) {
@@ -67,6 +76,59 @@ export function Navbar() {
 
   const closeMobileMenu = () => setMobileMenuOpen(false);
 
+  const showTestnetFaucet =
+    !balancesLoading &&
+    (balances.usdc === null || parseFloat(balances.usdc) === 0);
+
+  const renderBalancesContent = () => (
+    <>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <Wallet className="w-3 h-3 text-sky-400" />
+        {balancesLoading ? (
+          <SkeletonShimmer className="h-3.5 w-14" />
+        ) : (
+          <>
+            <span className="text-[10px] font-mono text-foreground/80 font-bold">
+              {balances.usdc !== null
+                ? t("balanceAmount", {
+                    amount: formatAmount(balances.usdc),
+                    asset: "USDC",
+                  })
+                : t("balanceUnavailableUsdc")}
+            </span>
+            {showTestnetFaucet && (
+              <a
+                href="https://demo.stellar.org"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-mono text-amber-400 bg-amber-500/10 border border-amber-500/20 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {t("getTestnetUsdc")}
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+            )}
+          </>
+        )}
+      </div>
+      <div className="w-px h-3 bg-border" />
+      <div className="flex items-center gap-1.5">
+        <Wallet className="w-3 h-3 text-amber-400" />
+        {balancesLoading ? (
+          <SkeletonShimmer className="h-3.5 w-14" />
+        ) : (
+          <span className="text-[10px] font-mono text-foreground/80 font-bold">
+            {balances.xlm !== null
+              ? t("balanceAmount", {
+                  amount: formatAmount(balances.xlm),
+                  asset: "XLM",
+                })
+              : t("balanceEmptyXlm")}
+          </span>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <nav className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -88,6 +150,7 @@ export function Navbar() {
             <div className="hidden md:flex space-x-1">
               {NAV_ITEMS.map((item) => {
                 const isActive = pathname === item.href;
+                const Icon = item.icon;
                 return (
                   <Link
                     key={item.href}
@@ -99,6 +162,7 @@ export function Navbar() {
                         : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/60"
                     }`}
                   >
+                    {Icon && <Icon className="w-3.5 h-3.5" />}
                     <span>{t(`nav.${item.key}`)}</span>
                     {item.key === "profile" && connected && isVerified && (
                       <span
@@ -120,53 +184,7 @@ export function Navbar() {
                   data-tour="balances"
                   className="hidden md:flex items-center gap-3 bg-background-secondary border border-border rounded-lg px-3 py-1"
                 >
-                  <div className="flex items-center gap-1.5 group relative">
-                    <Wallet className="w-3 h-3 text-sky-400" />
-                    {balancesLoading ? (
-                      <SkeletonShimmer className="h-3.5 w-14" />
-                    ) : (
-                      <>
-                        <span className="text-[10px] font-mono text-foreground/80 font-bold">
-                          {balances.usdc !== null
-                            ? t("balanceAmount", {
-                                amount: formatAmount(balances.usdc),
-                                asset: "USDC",
-                              })
-                            : t("balanceUnavailableUsdc")}
-                        </span>
-                        {(balances.usdc === null ||
-                          parseFloat(balances.usdc) === 0) && (
-                          <div className="absolute -top-8 left-1/2 -translate-x-1/2 hidden group-hover:block whitespace-nowrap bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-mono px-2 py-1 rounded-md shadow-lg z-50">
-                            <a
-                              href="https://demo.stellar.org"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex items-center gap-1 hover:underline"
-                            >
-                              {t("getTestnetUsdc")}{" "}
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  <div className="w-px h-3 bg-border" />
-                  <div className="flex items-center gap-1.5">
-                    <Wallet className="w-3 h-3 text-amber-400" />
-                    {balancesLoading ? (
-                      <SkeletonShimmer className="h-3.5 w-14" />
-                    ) : (
-                      <span className="text-[10px] font-mono text-foreground/80 font-bold">
-                        {balances.xlm !== null
-                          ? t("balanceAmount", {
-                              amount: formatAmount(balances.xlm),
-                              asset: "XLM",
-                            })
-                          : t("balanceEmptyXlm")}
-                      </span>
-                    )}
-                  </div>
+                  {renderBalancesContent()}
                 </div>
 
                 <div
@@ -255,6 +273,7 @@ export function Navbar() {
           <div className="flex flex-col gap-2">
             {NAV_ITEMS.map((item) => {
               const isActive = pathname === item.href;
+              const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
@@ -266,7 +285,10 @@ export function Navbar() {
                       : "border-border bg-background-secondary/70 text-muted-foreground hover:border-primary/30 hover:text-foreground"
                   }`}
                 >
-                  <span>{t(`nav.${item.key}`)}</span>
+                  <span className="flex items-center gap-2">
+                    {Icon && <Icon className="w-4 h-4" />}
+                    {t(`nav.${item.key}`)}
+                  </span>
                   {item.key === "profile" && connected && isVerified && (
                     <span
                       className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
@@ -290,10 +312,17 @@ export function Navbar() {
             </button>
           </div>
 
+          {connected && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-background-secondary/70 px-4 py-2.5">
+              {renderBalancesContent()}
+            </div>
+          )}
+
           <div className="mt-4 sm:hidden flex items-center justify-between gap-4">
             <NotificationBell
               notifications={notifications}
               onOpen={markAllAsRead}
+              align="left"
             />
             <WalletConnect />
           </div>
