@@ -6,6 +6,7 @@
   "Navbar": {
     "nav": {
       "dashboard": "SME Dashboard",
+      "buyer": "Buyer Workspace",
       "lp": "LP Portal",
       "marketplace": "Marketplace",
       "analytics": "Analytics",
@@ -28,6 +29,11 @@
     "openMenu": "Open navigation menu",
     "closeMenu": "Close navigation menu",
     "takeTour": "Take the tour"
+  },
+  "NotificationBell": {
+    "label": "{count, plural, =0 {Notifications} one {Notifications, # unread} other {Notifications, # unread}}",
+    "panelLabel": "Notifications",
+    "unreadBadge": "Unread"
   },
   "OnboardingTour": {
     "progress": "Step {current} of {total}",

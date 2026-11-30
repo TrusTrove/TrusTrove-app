@@ -9,6 +9,19 @@ auditConfig:
   ignoreGhsas:
     # Package: toml (high: toml-node uncontrolled recursion)
     # Reason: @stellar/stellar-sdk 13.3.0 pins toml 3.x; workspace override selects 5.0.1 and StellarToml.Resolver caps responses at 100 KiB (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
+    # braces has no patched npm release as of 2026-10-03; it is currently pulled only
+    # through the web app's Tailwind build tooling. Remove this exception once upstream ships a fix.
+    - GHSA-vfj7-8cjw-p6xm
+    - GHSA-p293-qw3h-jr36
+    - GHSA-2xp9-vwfh-vxw4
+    - GHSA-h25m-26qc-wcjf
+    - GHSA-q4gf-8mx6-v5v3
+    - GHSA-8h8q-6873-q5fj
+    - GHSA-c4j6-fc7j-m34r
+    - GHSA-36qx-fr4f-26g5
+    - GHSA-m99w-x7hq-7vfj
+    - GHSA-89xv-2m56-2m9x
+    - GHSA-p9j2-gv94-2wf4
     - GHSA-82x6-q7mm-w9cf
     # Package: toml (high: toml-node prototype pollution via __proto__ key-path desynchronization)
     # Reason: mitigated by toml@5.0.1 workspace override and 100 KiB response cap in StellarToml.Resolver (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21

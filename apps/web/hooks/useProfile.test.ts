@@ -1,15 +1,28 @@
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import React from "react";
 import { useProfile } from "./useProfile";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { RegistryClient } from "@trusttrove/sdk";
 import { useWalletStore } from "@/store/wallet";
 
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: vi.fn(),
-  useMutation: vi.fn(),
-  useQueryClient: vi.fn(),
-}));
+vi.mock("@tanstack/react-query", async () => {
+  const actual = await vi.importActual<typeof import("@tanstack/react-query")>(
+    "@tanstack/react-query",
+  );
+  return {
+    ...actual,
+    useQuery: vi.fn((options) => actual.useQuery(options)),
+    useMutation: vi.fn((options) => actual.useMutation(options)),
+    useQueryClient: vi.fn(() => actual.useQueryClient()),
+  };
+});
 
 vi.mock("@trusttrove/sdk", () => ({
   RegistryClient: vi.fn(function () {}),
@@ -316,6 +329,27 @@ describe("useProfile", () => {
     ).rejects.toThrow("On-chain error");
   });
 
+  it("register mutation surfaces missing registry contract ID error", async () => {
+    act(() => {
+      useWalletStore.getState().connect("G123", "testnet");
+    });
+
+    vi.mocked(RegistryClient).mockImplementation(function () {
+      throw new Error("Contract ID is required");
+    } as any);
+
+    const { result } = renderHook(() => useProfile());
+
+    await expect(
+      act(async () => {
+        await result.current.register({
+          role: "issuer",
+          metadata: { companyName: "Acme" },
+        });
+      }),
+    ).rejects.toThrow("Contract ID is required");
+  });
+
   it("lazily constructs and reuses one RegistryClient instance per mount", async () => {
     act(() => {
       useWalletStore.getState().connect("G123", "testnet");
@@ -382,5 +416,54 @@ describe("useProfile", () => {
 
     expect(refetch1).toHaveBeenCalled();
     expect(refetch2).toHaveBeenCalled();
+  });
+
+  it("surfaces isVerifiedError when verification check fails via queryFn re-throw", async () => {
+    act(() => {
+      useWalletStore.getState().connect("G123", "testnet");
+    });
+
+    const verificationError = new Error("RPC timeout or network blip");
+
+    vi.mocked(RegistryClient).mockImplementation(function () {
+      return {
+        getProfile: vi.fn().mockResolvedValue(null),
+        isVerified: vi.fn().mockRejectedValue(verificationError),
+      };
+    } as any);
+
+    const actualQuery = await vi.importActual<
+      typeof import("@tanstack/react-query")
+    >("@tanstack/react-query");
+    vi.mocked(useQuery).mockImplementation((options) =>
+      actualQuery.useQuery(options),
+    );
+    vi.mocked(useQueryClient).mockImplementation(() =>
+      actualQuery.useQueryClient(),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          gcTime: 0,
+        },
+      },
+    });
+
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        children,
+      );
+
+    const { result } = renderHook(() => useProfile(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.isVerifiedError).toEqual(verificationError);
+    });
+
+    expect(result.current.isVerified).toBe(false);
   });
 });
