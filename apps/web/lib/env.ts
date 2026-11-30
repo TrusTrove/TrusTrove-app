@@ -12,6 +12,14 @@ export const NETWORK_PASSPHRASE = Object.freeze(
     "Test SDF Network ; September 2015",
 );
 
+/** Default USDC asset code used when `NEXT_PUBLIC_USDC_ASSET_CODE` is not set. */
+export const DEFAULT_USDC_ASSET_CODE = "USDC";
+
+/** Resolved USDC asset code: `NEXT_PUBLIC_USDC_ASSET_CODE`, else `"USDC"`. */
+export const USDC_ASSET_CODE =
+  process.env.NEXT_PUBLIC_USDC_ASSET_CODE || DEFAULT_USDC_ASSET_CODE;
+
+/** Raw (possibly undefined) network settings, inlined by Next.js at build time. */
 export function readNetworkEnv() {
   return Object.freeze({
     horizonUrl: process.env.NEXT_PUBLIC_HORIZON_URL || undefined,
