@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { PoolClient, getConfig, toUsdc } from "@trusttrove/sdk";
+import { PoolClient, configureSDK, getConfig, toUsdc } from "@trusttrove/sdk";
 import { reportError, rpcError, usageError } from "../errors.js";
 import { formatNetworkHeader, resolveNetwork } from "../network.js";
 
@@ -19,6 +19,8 @@ export interface CheckPoolBalanceOptions {
   network?: string;
   /** Custom Soroban RPC endpoint. */
   rpcUrl?: string;
+  /** Custom Stellar network passphrase. */
+  networkPassphrase?: string;
   /** Emit structured errors as JSON on stderr. */
   json?: boolean;
 }
@@ -58,11 +60,7 @@ export async function checkPoolBalanceCommand(
   options: CheckPoolBalanceOptions = {},
 ): Promise<void> {
   try {
-    const publicKey =
-      options.publicKey ??
-      process.env.TRUSTTROVE_PUBLIC_KEY ??
-      process.env.NEXT_PUBLIC_PUBLIC_KEY ??
-      process.env.PUBLIC_KEY;
+    const publicKey = options.publicKey ?? process.env.TRUSTTROVE_PUBLIC_KEY;
 
     if (!publicKey) {
       throw usageError(
@@ -72,11 +70,28 @@ export async function checkPoolBalanceCommand(
 
     const poolContractId = resolvePoolContractId(options);
 
+    const rpcUrl = options.rpcUrl ?? process.env.TRUSTTROVE_RPC_URL;
     const network = resolveNetwork({
       network: options.network,
-      rpcUrl: options.rpcUrl,
+      rpcUrl,
     });
+
+    const networkPassphrase =
+      options.networkPassphrase ?? process.env.TRUSTTROVE_NETWORK_PASSPHRASE;
+    if (networkPassphrase) {
+      configureSDK({
+        sorobanRpcUrl: network.sorobanRpcUrl,
+        networkPassphrase,
+      });
+    }
+
+    const config = getConfig();
+    const assetCode = config.usdc?.assetCode || "USDC";
+
     console.log(formatNetworkHeader(network));
+    if (networkPassphrase) {
+      console.log(`Network passphrase: ${networkPassphrase}`);
+    }
 
     const client = new PoolClient(poolContractId);
     let stats;
@@ -88,15 +103,17 @@ export async function checkPoolBalanceCommand(
     }
 
     console.log(`Pool contract: ${poolContractId}`);
-    console.log(`totalDeposits: ${formatUsdc(stats.totalDeposits)} USDC`);
     console.log(
-      `availableLiquidity: ${formatUsdc(stats.availableLiquidity)} USDC`,
+      `totalDeposits: ${formatUsdc(stats.totalDeposits)} ${assetCode}`,
+    );
+    console.log(
+      `availableLiquidity: ${formatUsdc(stats.availableLiquidity)} ${assetCode}`,
     );
     console.log(
       `utilizationRateBps: ${stats.utilizationRateBps} (${(stats.utilizationRateBps / 100).toFixed(2)}%)`,
     );
     console.log(
-      `totalYieldDistributed: ${formatUsdc(stats.totalYieldDistributed)} USDC`,
+      `totalYieldDistributed: ${formatUsdc(stats.totalYieldDistributed)} ${assetCode}`,
     );
   } catch (error) {
     reportError(error, { json: options.json });
@@ -116,7 +133,11 @@ export function registerCheckPoolBalanceCommand(program: Command): Command {
     .option("--network <network>", "Stellar network: testnet or mainnet")
     .option(
       "--rpc-url <url>",
-      "custom Soroban RPC endpoint (defaults to the selected network)",
+      "custom Soroban RPC endpoint (or set TRUSTTROVE_RPC_URL)",
+    )
+    .option(
+      "--network-passphrase <passphrase>",
+      "Stellar network passphrase (or set TRUSTTROVE_NETWORK_PASSPHRASE)",
     )
     .option("--json", "emit structured errors as JSON on stderr")
     .action(async (options: CheckPoolBalanceOptions) => {
