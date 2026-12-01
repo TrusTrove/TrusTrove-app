@@ -5,12 +5,22 @@ import {
   Transaction,
   TransactionBuilder,
   Networks,
-  BASE_FEE,
   xdr,
   scValToNative,
+  StrKey,
 } from "@stellar/stellar-sdk";
 import * as freighterApi from "@stellar/freighter-api";
-import { getConfig, getSorobanServer, type SDKConfig } from "./config.js";
+import {
+  DEFAULT_BASE_FEE,
+  DEFAULT_RETRY_BASE_DELAY_MS,
+  DEFAULT_RETRY_MAX_ATTEMPTS,
+  DEFAULT_TX_POLL_INTERVAL_MS,
+  DEFAULT_TX_POLL_MAX_ATTEMPTS,
+  DEFAULT_TX_TIMEOUT_SECONDS,
+  getConfig,
+  getSorobanServer,
+  type SDKConfig,
+} from "./config.js";
 
 const signTransactionFn =
   (
@@ -64,8 +74,6 @@ const signTransactionCompat = signTransactionFn as (
     accountToSign?: string;
   },
 ) => Promise<string>;
-
-const MAX_TRANSACTION_POLL_ATTEMPTS = 30;
 
 export class TransactionTimeoutError extends Error {
   readonly txHash: string;
@@ -220,8 +228,15 @@ async function withRetry<T>(
   fn: () => Promise<T>,
   options: RetryOptions = {},
 ): Promise<T> {
-  const maxAttempts = options.maxAttempts ?? 3;
-  const baseDelayMs = options.baseDelayMs ?? 1000;
+  const config = getConfig();
+  const maxAttempts =
+    options.maxAttempts ??
+    config.retryMaxAttempts ??
+    DEFAULT_RETRY_MAX_ATTEMPTS;
+  const baseDelayMs =
+    options.baseDelayMs ??
+    config.retryBaseDelayMs ??
+    DEFAULT_RETRY_BASE_DELAY_MS;
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -264,6 +279,137 @@ export interface SimulationResult {
   footprintSize: number;
 }
 
+/**
+ * Preflight result checking wallet capabilities before building a transaction.
+ * Makes no state changes - only reads configuration and wallet status.
+ */
+export interface PreflightResult {
+  /** Whether the connection to the Soroban RPC is healthy */
+  connectionHealthy: boolean;
+  /** Whether the network (testnet/mainnet) is supported */
+  networkSupported: boolean;
+  /** Whether the wallet supports signing the transaction type */
+  signingSupported: boolean;
+  /** Detailed error messages for any failed checks */
+  errors: string[];
+}
+
+export type WalletSignTransaction = (
+  transactionXdr: string,
+  opts?: {
+    network?: string;
+    networkPassphrase?: string;
+    accountToSign?: string;
+  },
+) => Promise<string>;
+
+/**
+ * Performs a preflight check on wallet capabilities before transaction building.
+ * Checks connection, network, and signing capability without making any state changes.
+ *
+ * @param sorobanRpcUrl - The Soroban RPC endpoint URL
+ * @param networkPassphrase - The network passphrase (e.g., TESTNET, MAINNET)
+ * @param walletSignTransaction - Optional function to test wallet signing capability
+ * @returns A PreflightResult with connection, network, and signing status
+ */
+export async function checkPreflight(
+  sorobanRpcUrl: string,
+  networkPassphrase: string,
+  walletSignTransaction?: WalletSignTransaction,
+): Promise<PreflightResult> {
+  const errors: string[] = [];
+  const networkSupported =
+    networkPassphrase === Networks.PUBLIC ||
+    networkPassphrase === Networks.TESTNET;
+
+  if (!networkSupported) {
+    errors.push("Unsupported network passphrase");
+  }
+
+  let connectionHealthy: boolean;
+  try {
+    await new rpc.Server(sorobanRpcUrl).getHealth();
+    connectionHealthy = true;
+  } catch (error) {
+    connectionHealthy = false;
+    const message = error instanceof Error ? error.message : "Unknown error";
+    errors.push(`Connection check failed: ${message}`);
+  }
+
+  const signingSupported = typeof walletSignTransaction === "function";
+  if (!signingSupported) {
+    errors.push("Wallet does not provide a signTransaction function");
+  }
+
+  return {
+    connectionHealthy,
+    networkSupported,
+    signingSupported,
+    errors,
+  };
+}
+
+/**
+ * Typed TrusTrove event parsed from a Soroban contract event.
+ * Unknown events can be accessed via the raw data.
+ */
+export interface TrusTroveEvent {
+  /** The contract ID that emitted this event */
+  contractId: string | null;
+  /** The type of event (e.g., "invoiceCreated", "invoiceFunded") */
+  type: string;
+  /** Topics associated with the event (decoded from XDR) */
+  topics: unknown[];
+  /** Raw data from the event (decoded from XDR) */
+  data: unknown;
+  /** Raw XDR event for unknown/unsupported event types */
+  raw: xdr.ContractEvent;
+}
+
+/**
+ * Parses contract events from a successful Soroban transaction response.
+ * Unknown event names retain their decoded values and original XDR in `raw`.
+ *
+ * @param result - The Soroban transaction result containing events
+ * @returns Typed TrusTrove events, with unknown events in raw field
+ * @throws {Error} If the transaction failed or event data is malformed
+ */
+export function parseContractEvents(
+  result: rpc.Api.GetTransactionResponse,
+): TrusTroveEvent[] {
+  if (result.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+    throw new Error(
+      `Cannot parse contract events from transaction with status ${result.status}`,
+    );
+  }
+
+  const transactionMeta = result.resultMetaXdr.v3();
+  const contractEvents = transactionMeta?.sorobanMeta()?.events() ?? [];
+
+  return contractEvents.map((event) => {
+    const eventBody = event.body().v0();
+    if (!eventBody) {
+      throw new Error("Unsupported Soroban contract event version");
+    }
+
+    const topics = eventBody.topics().map((topic) => scValToNative(topic));
+    const type = typeof topics[0] === "string" ? topics[0] : "unknown";
+    const rawContractId = event.contractId();
+
+    return {
+      contractId: rawContractId
+        ? StrKey.encodeContract(Buffer.from(rawContractId))
+        : null,
+      type,
+      topics,
+      data: scValToNative(eventBody.data()),
+      raw: event,
+    };
+  });
+}
+
+export const parseSorobanEvents = parseContractEvents;
+
 export class BaseContractClient {
   protected contractId: string;
   private contractInstance: Contract;
@@ -289,6 +435,25 @@ export class BaseContractClient {
 
   protected get contract(): Contract {
     return this.contractInstance;
+  }
+
+  private getBaseFee(config: SDKConfig): number {
+    return config.baseFee ?? DEFAULT_BASE_FEE;
+  }
+
+  private buildContractTransaction(
+    account: ConstructorParameters<typeof TransactionBuilder>[0],
+    method: string,
+    args: xdr.ScVal[],
+    config: SDKConfig,
+  ): Transaction {
+    return new TransactionBuilder(account, {
+      fee: String(this.getBaseFee(config)),
+      networkPassphrase: config.networkPassphrase,
+    })
+      .addOperation(this.contract.call(method, ...args))
+      .setTimeout(config.txTimeoutSeconds ?? DEFAULT_TX_TIMEOUT_SECONDS)
+      .build();
   }
 
   /**
@@ -322,13 +487,7 @@ export class BaseContractClient {
     const config = this.sdkConfig;
     const server = this.sorobanServer;
     const account = await withRetry(() => server.getAccount(publicKey));
-    const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
-      networkPassphrase: config.networkPassphrase,
-    })
-      .addOperation(this.contract.call(method, ...args))
-      .setTimeout(30)
-      .build();
+    const tx = this.buildContractTransaction(account, method, args, config);
     const sim = await withRetry(() => server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) {
       throw new SimulationError(method, sim.error);
@@ -347,13 +506,7 @@ export class BaseContractClient {
     const config = this.sdkConfig;
     const server = this.sorobanServer;
     const account = await withRetry(() => server.getAccount(publicKey));
-    const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
-      networkPassphrase: config.networkPassphrase,
-    })
-      .addOperation(this.contract.call(method, ...args))
-      .setTimeout(30)
-      .build();
+    const tx = this.buildContractTransaction(account, method, args, config);
     const sim = await withRetry(() => server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim))
       throw new SimulationError(method, sim.error);
@@ -369,13 +522,17 @@ export class BaseContractClient {
       server,
       TransactionBuilder.fromXDR(signed, config.networkPassphrase),
     );
+    const maxPollAttempts =
+      config.txPollMaxAttempts ?? DEFAULT_TX_POLL_MAX_ATTEMPTS;
+    const pollIntervalMs =
+      config.txPollIntervalMs ?? DEFAULT_TX_POLL_INTERVAL_MS;
     let response = await withRetry(() => server.getTransaction(result.hash));
     let attempts = 1;
     while (
       response.status === rpc.Api.GetTransactionStatus.NOT_FOUND &&
-      attempts < MAX_TRANSACTION_POLL_ATTEMPTS
+      attempts < maxPollAttempts
     ) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
       response = await withRetry(() => server.getTransaction(result.hash));
       attempts++;
     }
@@ -440,13 +597,7 @@ export class BaseContractClient {
     const config = this.sdkConfig;
     const server = this.sorobanServer;
     const account = await withRetry(() => server.getAccount(publicKey));
-    const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
-      networkPassphrase: config.networkPassphrase,
-    })
-      .addOperation(this.contract.call(method, ...args))
-      .setTimeout(30)
-      .build();
+    const tx = this.buildContractTransaction(account, method, args, config);
     const sim = await withRetry(() => server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim))
       throw new SimulationError(method, sim.error);
@@ -463,7 +614,8 @@ export class BaseContractClient {
         expectedResult = retval;
       }
     }
-    const totalStroops = BigInt(BASE_FEE) + BigInt(sim.minResourceFee || "0");
+    const totalStroops =
+      BigInt(this.getBaseFee(config)) + BigInt(sim.minResourceFee || "0");
     return {
       estimatedFeeXlm: (Number(totalStroops) / 10_000_000).toFixed(7),
       functionName: method,
