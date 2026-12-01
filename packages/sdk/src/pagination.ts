@@ -63,7 +63,9 @@ async function* iteratePages<T>(
 
     if (page.nextCursor === null) return;
     if (requestedCursors.has(page.nextCursor)) {
-      throw new TypeError(`Cursor page response repeated cursor "${page.nextCursor}"`);
+      throw new TypeError(
+        `Cursor page response repeated cursor "${page.nextCursor}"`,
+      );
     }
     requestedCursors.add(page.nextCursor);
     cursor = page.nextCursor;

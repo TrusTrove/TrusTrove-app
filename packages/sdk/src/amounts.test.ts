@@ -125,7 +125,7 @@ describe("round-trip consistency", () => {
 
   it.each(cases)(
     "fromUsdc(toUsdc(%s)) preserves the stroop value for %s USDC",
-    (stroops, _expected) => {
+    (stroops) => {
       const formatted = toUsdc(stroops);
       const roundTripped = fromUsdc(formatted);
       expect(roundTripped).toBe(stroops);
@@ -138,9 +138,7 @@ describe("invoice cash-flow helpers", () => {
     const faceValue = 9_007_199_254_741_001n;
     const discount = calculateDiscount(faceValue, 125);
 
-    expect(discount).toBe(
-      (faceValue * 125n + 9_999n) / 10_000n,
-    );
+    expect(discount).toBe((faceValue * 125n + 9_999n) / 10_000n);
     expect(calculateAdvance(faceValue, 125)).toBe(faceValue - discount);
   });
 

@@ -77,16 +77,22 @@ function validateNonNegativeAmount(name: string, amount: bigint): void {
   }
 }
 
-function calculateDiscountAmount(faceValue: bigint, discountBps: number): bigint {
+function calculateDiscountAmount(
+  faceValue: bigint,
+  discountBps: number,
+): bigint {
   validateNonNegativeAmount("faceValue", faceValue);
-  if (!Number.isSafeInteger(discountBps) || discountBps < 0 || discountBps > 10_000) {
+  if (
+    !Number.isSafeInteger(discountBps) ||
+    discountBps < 0 ||
+    discountBps > 10_000
+  ) {
     throw new RangeError("discountBps must be a whole number from 0 to 10000");
   }
 
   // Match the web preview: fractional-stroop discounts are rounded up.
   return (
-    (faceValue * BigInt(discountBps) + BPS_DENOMINATOR - 1n) /
-    BPS_DENOMINATOR
+    (faceValue * BigInt(discountBps) + BPS_DENOMINATOR - 1n) / BPS_DENOMINATOR
   );
 }
 

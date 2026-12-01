@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Invoice } from "./types/index.js";
-import {
-  EventEntry,
-  iterateEvents,
-  iterateInvoices,
-} from "./pagination.js";
+import { EventEntry, iterateEvents, iterateInvoices } from "./pagination.js";
 
 const invoice = (id: string) => ({ id }) as Invoice;
 
@@ -108,8 +104,9 @@ describe("iterateEvents", () => {
       undefined,
       "next",
     ]);
-    expect(fetchPage.mock.calls.every(([, signal]) => signal === controller.signal))
-      .toBe(true);
+    expect(
+      fetchPage.mock.calls.every(([, signal]) => signal === controller.signal),
+    ).toBe(true);
   });
 
   it("rejects malformed event cursor responses", async () => {
