@@ -107,5 +107,9 @@ overrides:
   vite: ">=8.1.6 <9"
   # Package: source-map-js (resolved 1.2.2) — security patch floor for PostCSS/CSS tooling. Owner: maintainers; Review-by: 2027-02-21
   source-map-js: ">=1.2.2 <2"
+  # Package: cross-spawn (GHSA-ghv9-86vm-4v8m) — security patch floor for glob/eslint build tooling; retains >=7.1.0 <8 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
+  cross-spawn: ">=7.1.0 <8"
+  # Package: ws (GHSA-37g9-w4hg-h9qr) — security patch floor for webpack-bundle-analyzer dev tooling; retains >=7.5.14 <8 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
+  ws: ">=7.5.14 <8"
 patchedDependencies:
   zod@3.25.76: patches/zod@3.25.76.patch
