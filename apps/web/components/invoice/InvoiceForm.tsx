@@ -234,7 +234,10 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   return (
     <div className="space-y-5">
       {error && (
-        <div role="alert" className="p-3 bg-destructive/10 border border-destructive/30 rounded text-destructive text-xs font-mono">
+        <div
+          role="alert"
+          className="p-3 bg-destructive/10 border border-destructive/30 rounded text-destructive text-xs font-mono"
+        >
           {error}
         </div>
       )}
