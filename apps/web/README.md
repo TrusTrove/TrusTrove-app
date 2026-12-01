@@ -123,12 +123,18 @@ From `apps/web`:
 | `/buyer`               | Buyers   | Invoices addressed to the connected wallet, grouped by next action (confirm delivery/repay). |
 | `/lp`                  | LPs      | Pool overview, deposit, and withdrawal with a pre-signing redeemable/liquidity summary.      |
 | `/marketplace`         | LPs      | Browse invoices listed for financing.                                                        |
-| `/invoice/[invoiceId]` | Everyone | Public invoice detail, lifecycle timeline, and role-gated actions.                           |
+| `/invoice/[invoiceId]` | Everyone | Public invoice detail, lifecycle timeline, settlement comparison, and role-gated actions.    |
 
 The buyer workspace (`/buyer`) only renders invoices whose `buyer` matches
 the connected wallet. It fetches the invoice set from the indexer (the API
 filters by issuer, not buyer) and isolates this wallet's rows client-side, so
 switching wallets never shows another party's obligations.
+
+On `/invoice/[invoiceId]`, the **Expected vs. Actual Settlement** panel compares
+expected and actual face value, discount, advance, repayment, and any refund in
+exact stroop arithmetic, labels pending values prior to funding or repayment,
+and lets users toggle **Show calculation details** to inspect the underlying
+basis-point formula (see [docs/invoice_settlement.md](docs/invoice_settlement.md)).
 
 On `/lp`, the withdrawal form shows the **redeemable amount** for the entered
 shares, the pool's **current utilization**, and the **available pool
