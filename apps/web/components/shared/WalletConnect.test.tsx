@@ -115,25 +115,28 @@ describe("WalletConnect", () => {
     [undefined, "testnet", "Testnet"],
     ["mainnet", "public", "Mainnet"],
     ["mainnet", "mainnet", "Mainnet"],
-  ])("on a %s build shows the %s badge without a switch button", async (configured, network, badge) => {
-    if (configured) vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", configured);
-    useWalletStore.setState({ network });
-    vi.mocked(useWallet).mockReturnValue({
-      connected: true,
-      loading: false,
-      address: "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGBYZ",
-      error: null,
-      connectWallet: vi.fn(),
-      disconnectWallet: vi.fn(),
-    } as any);
+  ])(
+    "on a %s build shows the %s badge without a switch button",
+    async (configured, network, badge) => {
+      if (configured) vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", configured);
+      useWalletStore.setState({ network });
+      vi.mocked(useWallet).mockReturnValue({
+        connected: true,
+        loading: false,
+        address: "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGBYZ",
+        error: null,
+        connectWallet: vi.fn(),
+        disconnectWallet: vi.fn(),
+      } as any);
 
-    render(<WalletConnect />);
+      render(<WalletConnect />);
 
-    expect(await screen.findByText(badge)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Switch to/i }),
-    ).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(badge)).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Switch to/i }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("on a mainnet build offers to switch a testnet wallet to Mainnet", async () => {
     vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "mainnet");

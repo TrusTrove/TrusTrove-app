@@ -515,7 +515,9 @@ describe("useWallet expected network configuration (#955)", () => {
   });
 
   it("rejects a mainnet Freighter on the default testnet build", async () => {
-    vi.mocked(getNetworkDetails).mockResolvedValue({ network: "PUBLIC" } as any);
+    vi.mocked(getNetworkDetails).mockResolvedValue({
+      network: "PUBLIC",
+    } as any);
     const { result } = renderHook(() => useWallet());
 
     await act(async () => {
@@ -529,7 +531,9 @@ describe("useWallet expected network configuration (#955)", () => {
 
   it("connects a mainnet Freighter on a mainnet build", async () => {
     vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "mainnet");
-    vi.mocked(getNetworkDetails).mockResolvedValue({ network: "PUBLIC" } as any);
+    vi.mocked(getNetworkDetails).mockResolvedValue({
+      network: "PUBLIC",
+    } as any);
     const { result } = renderHook(() => useWallet());
 
     await act(async () => {

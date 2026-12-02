@@ -187,7 +187,8 @@ export function useWallet() {
     disconnect();
   };
 
-  const canSign = connected && !error && network === getExpectedNetwork().walletNetwork;
+  const canSign =
+    connected && !error && network === getExpectedNetwork().walletNetwork;
 
   return {
     address,
