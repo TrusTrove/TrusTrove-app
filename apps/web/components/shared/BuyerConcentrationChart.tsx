@@ -11,14 +11,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { getInvoices } from "@/lib/api";
+import { getAllInvoices } from "@/lib/api";
 import type { Invoice } from "@/types";
 import { SkeletonShimmer } from "./SkeletonLoader";
 
 const STROOPS_PER_USDC = 10_000_000;
 
 export interface BuyerConcentrationChartProps {
-  /** Pre-loaded invoices. When omitted, fetches via getInvoices(). */
+  /** Pre-loaded invoices. When omitted, the full indexed set is fetched. */
   invoices?: Invoice[];
   /** Force the loading state. */
   isLoading?: boolean;
@@ -26,6 +26,15 @@ export interface BuyerConcentrationChartProps {
   error?: unknown;
   /** Optional heading override. */
   title?: string;
+}
+
+/**
+ * Funded exposure the pool still carries: a non-zero funded amount on an
+ * invoice that has not been repaid or written off.
+ */
+function isOutstandingExposure(inv: Invoice): boolean {
+  if (inv.status === "Repaid" || inv.status === "Defaulted") return false;
+  return inv.fundedAmount != null && BigInt(inv.fundedAmount) > 0n;
 }
 
 interface BuyerConcentrationPoint {
@@ -40,21 +49,17 @@ export function BuyerConcentrationChart({
   error: errorProp = null,
   title = "Buyer Concentration",
 }: BuyerConcentrationChartProps) {
-  const invoicesQuery = useQuery({
+  const invoicesQuery = useQuery<Invoice[]>({
     queryKey: ["invoices", "buyerConcentration"],
-    queryFn: () => getInvoices(),
+    queryFn: ({ signal }) => getAllInvoices(undefined, { signal }),
     enabled: invoicesProp === undefined,
     staleTime: 60000,
     retry: 2,
   });
 
-  const rawInvoicesData = invoicesProp ?? invoicesQuery.data ?? [];
-  const invoices = useMemo(
-    () =>
-      Array.isArray(rawInvoicesData)
-        ? rawInvoicesData
-        : ((rawInvoicesData as any)?.invoices ?? []),
-    [rawInvoicesData],
+  const invoices = useMemo<Invoice[]>(
+    () => invoicesProp ?? invoicesQuery.data ?? [],
+    [invoicesProp, invoicesQuery.data],
   );
   const queryLoading = invoicesProp === undefined && invoicesQuery.isLoading;
   const queryError = invoicesProp === undefined ? invoicesQuery.error : null;
@@ -66,7 +71,7 @@ export function BuyerConcentrationChart({
     let grandTotal = 0n;
 
     for (const inv of invoices) {
-      if (inv.fundedAmount == null || BigInt(inv.fundedAmount) === 0n) continue;
+      if (!isOutstandingExposure(inv)) continue;
       const buyerKey =
         inv.buyer && inv.buyer.trim() !== "" ? inv.buyer : undefined;
       if (!buyerKey) continue;
@@ -97,10 +102,7 @@ export function BuyerConcentrationChart({
 
   const hasMissingIdentity = useMemo(() => {
     return invoices.some(
-      (inv: Invoice) =>
-        inv.fundedAmount != null &&
-        BigInt(inv.fundedAmount) !== 0n &&
-        (!inv.buyer || inv.buyer.trim() === ""),
+      (inv) => isOutstandingExposure(inv) && (!inv.buyer || !inv.buyer.trim()),
     );
   }, [invoices]);
 

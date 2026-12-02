@@ -74,7 +74,12 @@ describe("BuyerConcentrationChart", () => {
   it("renders empty state when no invoices are funded", () => {
     renderWithClient(<BuyerConcentrationChart invoices={[]} />);
     expect(
-      screen.getAllByText((content, node) => node?.textContent?.includes("No funded buyer exposure recorded yet") ?? false)[0],
+      screen.getAllByText(
+        (content, node) =>
+          node?.textContent?.includes(
+            "No funded buyer exposure recorded yet",
+          ) ?? false,
+      )[0],
     ).toBeInTheDocument();
   });
 
@@ -124,7 +129,10 @@ describe("BuyerConcentrationChart", () => {
     );
     expect(
       screen.getByText(
-        (content, node) => node?.textContent?.includes("Notice: Some funded exposure lacks complete buyer identity data") ?? false,
+        (content, node) =>
+          node?.textContent?.includes(
+            "Notice: Some funded exposure lacks complete buyer identity data",
+          ) ?? false,
       ),
     ).toBeInTheDocument();
   });

@@ -7,6 +7,7 @@ import {
   PoolPerformanceChart,
   PoolMaturityDistributionChart,
 } from "@/components/shared/PoolPerformanceChart";
+import { BuyerConcentrationChart } from "@/components/shared/BuyerConcentrationChart";
 import { SkeletonShimmer } from "@/components/shared/SkeletonLoader";
 import { useStats } from "@/hooks/useStats";
 
@@ -152,6 +153,10 @@ export default function AnalyticsClient() {
 
         <ErrorBoundary context="PoolMaturityDistributionChart">
           <PoolMaturityDistributionChart />
+        </ErrorBoundary>
+
+        <ErrorBoundary context="BuyerConcentrationChart">
+          <BuyerConcentrationChart />
         </ErrorBoundary>
       </div>
     </PageLayout>

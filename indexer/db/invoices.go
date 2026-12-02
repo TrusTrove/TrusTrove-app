@@ -6,7 +6,9 @@ import (
 	"strings"
 )
 
-// GetInvoicesPageFiltered returns a paginated list of invoices matching the optional status, issuer, and asset filters.
+// GetInvoicesPageFiltered returns a page of invoices matching the optional
+// status, issuer, and funding asset (exact asset contract ID) filters, along
+// with the total number of matching rows so pagination reflects the filter.
 func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, limit, offset int) ([]*DbInvoice, int, error) {
 	if Pool == nil {
 		return nil, 0, fmt.Errorf("database pool not initialized")
@@ -54,11 +56,11 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 
 	rows, err := Pool.Query(ctx, query, queryArgs...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("queries: list invoices: %w", err)
+		return nil, 0, fmt.Errorf("queries: get invoices: %w", err)
 	}
 	defer rows.Close()
 
-	var invoices []*DbInvoice
+	invoices := make([]*DbInvoice, 0)
 	for rows.Next() {
 		var inv DbInvoice
 		if err := rows.Scan(

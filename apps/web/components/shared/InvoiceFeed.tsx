@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FilePlus2,
@@ -12,11 +12,11 @@ import {
   AlertTriangle,
   Activity,
   Zap,
+  RefreshCw,
+  WifiOff,
 } from "lucide-react";
-import { useState, useEffect } from "react";
 import { useRecentEvents } from "@/hooks/useEvents";
 import { readStoredReducedDataMode, storeReducedDataMode } from "@/lib/storage";
-import { RefreshCw, WifiOff } from "lucide-react";
 import { InvoiceFeedSkeleton } from "@/components/shared/SkeletonLoader";
 import { getEventDataString, type EventLog } from "@/types";
 

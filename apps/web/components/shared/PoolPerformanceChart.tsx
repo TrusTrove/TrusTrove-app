@@ -12,42 +12,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { getPoolSnapshots } from "@/lib/api";
+import { getAllInvoices, getPoolSnapshots } from "@/lib/api";
 import type { PoolSnapshot } from "@/types";
 import { SkeletonShimmer } from "./SkeletonLoader";
-import { calculateMaturityDistribution } from "@/hooks/usePoolChartData";
-
-export function BuyerConcentrationChart({ data }: { data: Array<{ buyer: string; name?: string; fundedAmount: number; totalPoolAmount: number }> }) {
-  const totalFunded = data.reduce((acc, item) => acc + item.fundedAmount, 0);
-  return (
-    <div className="p-4 bg-card border border-border rounded-lg space-y-3">
-      <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-muted-foreground">Buyer Concentration</h3>
-      {data.length === 0 ? (
-        <div className="text-xs text-muted-foreground font-mono p-4 text-center">Buyer identity data unavailable or empty exposure</div>
-      ) : (
-        <div className="space-y-2">
-          {data.map((item) => {
-            const percentage = totalFunded > 0 ? (item.fundedAmount / totalFunded) * 100 : 0;
-            return (
-              <div key={item.buyer} className="space-y-1">
-                <div className="flex justify-between text-xs font-mono">
-                  <span className="text-foreground truncate max-w-[200px]" title={item.buyer}>{item.name || item.buyer}</span>
-                  <span className="text-muted-foreground">${item.fundedAmount.toLocaleString()} ({percentage.toFixed(1)}%)</span>
-                </div>
-                <div className="w-full bg-secondary h-2 rounded overflow-hidden">
-                  <div className="bg-primary h-full" style={{ width: `${Math.min(percentage, 100)}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
+import {
+  calculateMaturityDistribution,
+  type InvoiceMaturityItem,
+} from "@/hooks/usePoolChartData";
 
 export interface PoolMaturityDistributionChartProps {
-  invoices?: MaturityDistributionItem[];
+  /** Pre-loaded invoices. When omitted, the full indexed set is fetched. */
+  invoices?: InvoiceMaturityItem[];
   isLoading?: boolean;
   error?: unknown;
   title?: string;
@@ -59,10 +34,9 @@ export function PoolMaturityDistributionChart({
   error: errorProp = null,
   title = "Pool Maturity Distribution",
 }: PoolMaturityDistributionChartProps) {
-  const invoicesQuery = useQuery({
+  const invoicesQuery = useQuery<InvoiceMaturityItem[]>({
     queryKey: ["invoices", "maturityDistribution"],
-    queryFn: async () =>
-      (await invoices()).data as unknown as MaturityDistributionItem[],
+    queryFn: ({ signal }) => getAllInvoices(undefined, { signal }),
     enabled: invoicesProp === undefined,
     staleTime: 60000,
     retry: 2,
@@ -124,7 +98,7 @@ export function PoolMaturityDistributionChart({
           {totalActiveExposure.toLocaleString("en-US", {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
-          })}
+          })}{" "}
           USDC
         </span>
       </div>
@@ -143,7 +117,7 @@ export function PoolMaturityDistributionChart({
                 {band.amount.toLocaleString("en-US", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
-                })}
+                })}{" "}
                 USDC
               </span>
               <span className="text-[10px] font-mono text-primary block mt-0.5">
@@ -156,6 +130,7 @@ export function PoolMaturityDistributionChart({
     </section>
   );
 }
+
 const STROOPS_PER_USDC = 10_000_000;
 
 export interface PoolPerformanceChartProps {
@@ -201,15 +176,6 @@ export function formatSnapshotPoint(snapshot: PoolSnapshot): ChartPoint {
  * / error states render graceful fallbacks. A visually-hidden text summary
  * keeps the trend accessible to screen readers.
  */
-export interface MaturityDistributionItem {
-  id: string;
-  fundedAmount: string | bigint;
-  dueDate: number;
-  status?: string;
-}
-
-
-
 export function PoolPerformanceChart({
   snapshots: snapshotsProp,
   isLoading: isLoadingProp = false,

@@ -1,43 +1,19 @@
 package api
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"testing"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"testing"
+
 	"github.com/go-chi/chi/v5"
 	"trusttrove/indexer/db"
 )
-
-
-func TestHandleGetInvoicesAssetFilter(t *testing.T) {
-	var capturedAsset string
-	handler := invoiceHandlerUnderTest(func(status, issuer string, limit, offset int) ([]*db.DbInvoice, int, error) {
-		return []*db.DbInvoice{{
-			ID:     "abc",
-			Asset:  "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
-		}}, 1, nil
-	})
-	rr, resp, ok := doRequest(t, handler, "/invoices?asset=CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS&page=1&limit=10")
-	if !ok {
-		t.Fatalf("expected status 200, got %d", rr.Code)
-	}
-	if len(resp.Data) != 1 {
-		t.Errorf("expected 1 invoice matching asset filter, got %d", len(resp.Data))
-	}
-	if resp.Total != 1 {
-		t.Errorf("expected total 1, got %d", resp.Total)
-	}
-	ifa := resp.Data[0]
-	if ifa.Asset != "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS" {
-		t.Errorf("expected asset CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS, got %s", ifa.Asset)
-	}
-}
 
 // paginatedResponse mirrors the JSON envelope returned by HandleGetInvoices.
 type paginatedResponse struct {
@@ -443,29 +419,34 @@ func TestHandlePatchInvoiceStatus_DBErrorReturns500(t *testing.T) {
 		t.Errorf("expected 500 on db error, got %d", rr.Code)
 	}
 }
-type API struct{}
 
-func (a *API) router() http.Handler {
-	r := chi.NewRouter()
-	r.Get("/invoices", func(w http.ResponseWriter, r *http.Request) {
-		asset := r.URL.Query().Get("asset")
-		if asset == "INVALID" || (len(asset) > 0 && asset != "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS") {
-			http.Error(w, "invalid asset", http.StatusBadRequest)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	return r
+// The asset filter is validated before any database access, so these cases
+// exercise the real HandleGetInvoices without a live DB.
+func TestHandleGetInvoices_InvalidAssetReturns400(t *testing.T) {
+	h := readonlyTestHandler(t)
+	cases := map[string]string{
+		"not a strkey":         "INVALID",
+		"account not contract": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+		"bad checksum":         "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CA",
+		"too short":            "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6",
+	}
+	for name, asset := range cases {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/invoices?asset="+asset, nil)
+			rr := httptest.NewRecorder()
+			h.HandleGetInvoices(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("asset=%q: expected 400, got %d", asset, rr.Code)
+			}
+		})
+	}
 }
 
-func TestHandleGetInvoices_InvalidAssetReturns400(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/invoices?asset=INVALID", nil)
-	rec := httptest.NewRecorder()
-	
-	api := &API{}
-	api.router().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("expected status 400 for invalid asset, got %d", rec.Code)
+func TestIsValidAssetContractID(t *testing.T) {
+	if !isValidAssetContractID("CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS") {
+		t.Error("expected a well-formed contract ID to be accepted")
+	}
+	if isValidAssetContractID("") {
+		t.Error("expected empty string to be rejected")
 	}
 }

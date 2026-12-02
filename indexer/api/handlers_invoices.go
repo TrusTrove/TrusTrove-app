@@ -7,6 +7,7 @@ import (
 	"trusttrove/indexer/db"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stellar/go-stellar-sdk/strkey"
 )
 
 // GET /invoices/{id}
@@ -69,11 +70,9 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 	issuer := r.URL.Query().Get("issuer")
 	asset := r.URL.Query().Get("asset")
 
-	if asset != "" {
-		if len(asset) != 56 || (asset[0] != 'C' && asset[0] != 'G') {
-			http.Error(w, "invalid asset contract id format", http.StatusBadRequest)
-			return
-		}
+	if asset != "" && !isValidAssetContractID(asset) {
+		http.Error(w, "invalid asset parameter: must be a Stellar asset contract ID (C...)", http.StatusBadRequest)
+		return
 	}
 
 	// Parse pagination params
@@ -131,4 +130,12 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// isValidAssetContractID reports whether s is a well-formed Soroban contract
+// strkey (56 characters, "C" prefix, valid checksum), which is how funding
+// assets (SAC token contracts) are identified.
+func isValidAssetContractID(s string) bool {
+	_, err := strkey.Decode(strkey.VersionByteContract, s)
+	return err == nil
 }
