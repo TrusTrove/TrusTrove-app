@@ -40,7 +40,9 @@ vi.mock("@/hooks/useProfile", () => ({
 vi.mock("@/hooks/useNotifications", () => ({
   useNotifications: () => ({ notifications: [], markAllAsRead: vi.fn() }),
 }));
-vi.mock("@/store/wallet", () => ({
+vi.mock("@/store/wallet", async (importOriginal) => ({
+  // Keep the real role guard (isRole) so the select handler is exercised.
+  ...(await importOriginal<typeof import("@/store/wallet")>()),
   useWalletStore: (selector: any) => {
     const state = { role: "issuer", setRole, connected: true };
     return selector ? selector(state) : state;
