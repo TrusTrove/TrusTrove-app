@@ -2,7 +2,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { IssuerConcentrationChart } from "./IssuerConcentrationChart";
-import type { Invoice } from "../../hooks/usePoolChartData";
+import type { Invoice } from "@/types";
 
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>();

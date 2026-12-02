@@ -5,7 +5,7 @@ TrusTrove supports fast global navigation via single-key shortcuts when working 
 ## Available Shortcuts
 
 - `D`: Navigate to Dashboard (`/dashboard`)
-- `I`: Navigate to Invoices / SME Console (`/sme`)
+- `I`: Navigate to Invoices / Receivables (`/receivables`)
 - `M`: Navigate to Marketplace (`/marketplace`)
 - `L`: Navigate to Liquidity Provider (LP) Pool (`/lp`)
 - `S`: Navigate to Settings (`/settings`)

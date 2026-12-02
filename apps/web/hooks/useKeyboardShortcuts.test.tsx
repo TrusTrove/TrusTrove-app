@@ -36,10 +36,10 @@ describe("useKeyboardShortcuts", () => {
     expect(mockPush).toHaveBeenCalledWith("/marketplace");
   });
 
-  it("navigates to sme (invoices) when 'i' is pressed", () => {
+  it("navigates to receivables (invoices) when 'i' is pressed", () => {
     render(<TestComponent />);
     fireEvent.keyDown(window, { key: "i" });
-    expect(mockPush).toHaveBeenCalledWith("/sme");
+    expect(mockPush).toHaveBeenCalledWith("/receivables");
   });
 
   it("navigates to lp when 'l' is pressed", () => {

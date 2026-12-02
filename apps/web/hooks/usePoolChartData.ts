@@ -1,23 +1,5 @@
 import { useMemo } from "react";
-export type InvoiceStatus = "Created" | "Funded" | "Active" | "Repaid" | "Defaulted";
-
-export interface Invoice {
-  id: string;
-  status: InvoiceStatus;
-  issuer: string;
-  buyer: string;
-  faceValue: bigint;
-  asset: string;
-  discountBps: number;
-  fundedAmount: bigint;
-  dueDate: number;
-  createdAt: number;
-  fundedAt: number | null;
-  shippedAt: number | null;
-  issuerConfirmed: boolean;
-  buyerConfirmed: boolean;
-  repaidAt: number | null;
-}
+import type { Invoice } from "@/types";
 
 export interface ChartDataItem {
   label: string;
@@ -42,7 +24,7 @@ export interface UsePoolChartDataOptions {
  * @param options.data - Array of `{ label, value }` entries to plot.
  * @param options.width - SVG viewport width in pixels (default `500`).
  * @param options.height - SVG viewport height in pixels (default `200`).
- * @param options.padding - Inset padding around the chart area (default `20` ).
+ * @param options.padding - Inset padding around the chart area (default `20`).
  *
  * @returns An object containing:
  *   - `linePath` — SVG path `d` string tracing the data as a continuous line.
@@ -165,8 +147,8 @@ export function useIssuerConcentration(
       totalExposure += inv.fundedAmount;
     }
 
-    const sortedIssuers = Array.from(totalsByIssuer.entries()).sort(
-      (a, b) => (b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0),
+    const sortedIssuers = Array.from(totalsByIssuer.entries()).sort((a, b) =>
+      b[1] > a[1] ? 1 : b[1] < a[1] ? -1 : 0,
     );
 
     const topIssuers = sortedIssuers.slice(0, topLimit);
@@ -177,27 +159,33 @@ export function useIssuerConcentration(
       otherTotal += amount;
     }
 
-    const items: IssuerConcentrationItem[] = topIssuers.map(([issuer, amount], index) => {
-      const amountUsdc = Number(amount) / STROOPS_PER_USDC;
-      const percentage =
-        totalExposure > 0n ? Number((amount * 10000n) / totalExposure) / 100 : 0;
-      const shortIssuer =
-        issuer.length > 10
-          ? `${issuer.slice(0, 4)}...${issuer.slice(-4)}`
-          : issuer;
-      return {
-        issuer,
-        label: `Issuer ${shortIssuer}`,
-        amount,
-        amountUsdc,
-        percentage,
-      };
-    });
+    const items: IssuerConcentrationItem[] = topIssuers.map(
+      ([issuer, amount], index) => {
+        const amountUsdc = Number(amount) / STROOPS_PER_USDC;
+        const percentage =
+          totalExposure > 0n
+            ? Number((amount * 10000n) / totalExposure) / 100
+            : 0;
+        const shortIssuer =
+          issuer.length > 10
+            ? `${issuer.slice(0, 4)}...${issuer.slice(-4)}`
+            : issuer;
+        return {
+          issuer,
+          label: `Issuer ${shortIssuer}`,
+          amount,
+          amountUsdc,
+          percentage,
+        };
+      },
+    );
 
     if (otherTotal > 0n) {
       const amountUsdc = Number(otherTotal) / STROOPS_PER_USDC;
       const percentage =
-        totalExposure > 0n ? Number((otherTotal * 10000n) / totalExposure) / 100 : 0;
+        totalExposure > 0n
+          ? Number((otherTotal * 10000n) / totalExposure) / 100
+          : 0;
       items.push({
         issuer: "other",
         label: "Other Issuers",

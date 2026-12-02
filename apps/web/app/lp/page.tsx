@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PageLayout } from "@/components/shared/PageLayout";
 import { WalletConnect } from "@/components/shared/WalletConnect";
 import { SimulationPreview } from "@/components/shared/SimulationPreview";
+import { IssuerConcentrationPanel } from "@/components/shared/IssuerConcentrationChart";
 import {
   LPPositionCardSkeleton,
   PoolStatsPanelSkeleton,
@@ -372,6 +373,10 @@ export default function LPDashboard() {
               </div>
             </div>
           )}
+        </section>
+
+        <section aria-label="Issuer concentration">
+          <IssuerConcentrationPanel />
         </section>
 
         <section aria-labelledby="statement-heading" className="space-y-3">

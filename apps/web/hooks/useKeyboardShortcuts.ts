@@ -7,7 +7,7 @@ import { useSettingsStore } from "@/store/settings";
 /**
  * Custom hook that binds global navigation keyboard shortcuts:
  * - 'd' or 'D': Dashboard (/dashboard)
- * - 'i' or 'I': Invoices (/sme)
+ * - 'i' or 'I': Invoices (/receivables)
  * - 'm' or 'M': Marketplace (/marketplace)
  * - 'l' or 'L': LP (/lp)
  * - 's' or 'S': Settings (/settings)
@@ -37,18 +37,16 @@ export function useKeyboardShortcuts() {
       const target = event.target as HTMLElement | null;
       if (
         target &&
-        (
-          target.tagName === "INPUT" ||
+        (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
-          target.isContentEditable
-        )
+          target.isContentEditable)
       ) {
         return;
       }
 
       const key = event.key.toLowerCase();
-      
+
       switch (key) {
         case "d":
           if (pathname !== "/dashboard") {
@@ -57,8 +55,8 @@ export function useKeyboardShortcuts() {
           }
           break;
         case "i":
-          if (pathname !== "/sme") {
-            router.push("/sme");
+          if (pathname !== "/receivables") {
+            router.push("/receivables");
             event.preventDefault();
           }
           break;

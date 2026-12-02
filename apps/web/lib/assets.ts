@@ -164,7 +164,10 @@ export function getAssetDetails(asset: AssetType = "USDC"): AssetInfo {
 /**
  * Constructs a detailed tooltip label containing asset code, issuer, network, and decimal precision.
  */
-export function getAmountTooltipLabel(amount: bigint | undefined, asset: AssetType = "USDC"): string {
+export function getAmountTooltipLabel(
+  amount: bigint | undefined,
+  asset: AssetType = "USDC",
+): string {
   const info = getAssetDetails(asset);
   const formatted = formatAmount(amount, asset);
   const issuerText = info.issuer ? `Issuer: ${info.issuer}` : "Issuer: Native";

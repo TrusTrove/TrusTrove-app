@@ -67,10 +67,19 @@ func (h *APIHandler) HandlePatchInvoiceStatus(w http.ResponseWriter, r *http.Req
 func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	issuer := r.URL.Query().Get("issuer")
-	cursor := r.URL.Query().Get("cursor")
 
 	// Parse pagination params
+	page := 1
 	limit := 20
+
+	if pageStr := r.URL.Query().Get("page"); pageStr != "" {
+		if v, err := strconv.Atoi(pageStr); err == nil && v >= 1 {
+			page = v
+		} else {
+			http.Error(w, "invalid page parameter: must be a positive integer", http.StatusBadRequest)
+			return
+		}
+	}
 
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
 		if v, err := strconv.Atoi(limitStr); err == nil && v >= 1 {
@@ -85,9 +94,25 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, cursor, limit)
+	// Cursor (keyset) pagination: opt in with ?cursor= (empty for the first
+	// page) and follow next_cursor. It is stable under inserts and never
+	// repeats rows that share a created_at, unlike page/offset (issue #1231).
+	if r.URL.Query().Has("cursor") {
+		if r.URL.Query().Has("page") {
+			http.Error(w, "invalid pagination: use either cursor or page, not both", http.StatusBadRequest)
+			return
+		}
+		h.getInvoicesByCursor(w, r, status, issuer, r.URL.Query().Get("cursor"), limit)
+		return
+	}
+
+	offset := (page - 1) * limit
+
+	invoices, total, err := db.GetInvoicesPage(r.Context(), status, issuer, limit, offset)
 	if err != nil {
-		http.Error(w, "invalid cursor format or query parameters: "+err.Error(), http.StatusBadRequest)
+		// The raw DB error can disclose table/column names; log it and return
+		// a generic message (issue #921).
+		internalError(w, r, "failed to retrieve invoices", err)
 		return
 	}
 
@@ -96,11 +121,46 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 		invoices = []*db.DbInvoice{}
 	}
 
+	totalPages := (total + limit - 1) / limit
+	if totalPages < 1 {
+		totalPages = 1
+	}
+
 	resp := map[string]interface{}{
 		"data":       invoices,
+		"total":      total,
+		"page":       page,
 		"limit":      limit,
-		"nextCursor": nextCursor,
+		"totalPages": totalPages,
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request, status, issuer, cursor string, limit int) {
+	var after *db.InvoiceCursor
+	if cursor != "" {
+		c, err := db.DecodeInvoiceCursor(cursor)
+		if err != nil {
+			http.Error(w, "invalid cursor parameter: use a next_cursor value returned by this endpoint", http.StatusBadRequest)
+			return
+		}
+		after = &c
+	}
+
+	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, after, limit)
+	if err != nil {
+		internalError(w, r, "failed to retrieve invoices", err)
+		return
+	}
+
+	var next *string
+	if nextCursor != "" {
+		next = &nextCursor
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"data":        invoices,
+		"limit":       limit,
+		"next_cursor": next,
+	})
 }

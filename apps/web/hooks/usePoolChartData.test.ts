@@ -1,6 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
-import { usePoolChartData } from "./usePoolChartData";
+import { usePoolChartData, useIssuerConcentration } from "./usePoolChartData";
+import type { Invoice } from "@/types";
 import type { ChartDataItem } from "./usePoolChartData";
 
 function makeData(values: number[]): ChartDataItem[] {
@@ -110,7 +111,7 @@ describe("useIssuerConcentration", () => {
   });
 
   it("calculates concentration and reconciles totals", () => {
-    const invoices = [
+    const invoices: Invoice[] = [
       {
         id: "1",
         status: "Funded",
@@ -178,7 +179,7 @@ describe("useIssuerConcentration", () => {
   });
 
   it("groups remaining issuers into Other bucket", () => {
-    const invoices = ["A", "B", "C", "D", "E"].map((char, i) => ({
+    const invoices: Invoice[] = ["A", "B", "C", "D", "E"].map((char, i) => ({
       id: `${i}`,
       status: "Funded" as const,
       issuer: `ISSUER_${char}1111111111111111111111111111111111`,
@@ -199,7 +200,9 @@ describe("useIssuerConcentration", () => {
     const { result } = renderHook(() => useIssuerConcentration(invoices, 2));
 
     // Top limit 2 means E (50 USDC) and D (40 USDC) sorted desc or similar, plus Other bucket
-    expect(result.current.items.some((item) => item.issuer === "other")).toBe(true);
+    expect(result.current.items.some((item) => item.issuer === "other")).toBe(
+      true,
+    );
     const sumItems = result.current.items.reduce(
       (acc, item) => acc + item.amount,
       0n,

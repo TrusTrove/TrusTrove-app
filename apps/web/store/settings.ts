@@ -14,7 +14,7 @@ export const useSettingsStore = create<SettingsState>()(
         set({ keyboardShortcutsEnabled: enabled }),
     }),
     {
-      name: "trusttrove-settings",
-    }
+      name: "trusttrove:settings",
+    },
   ),
 );

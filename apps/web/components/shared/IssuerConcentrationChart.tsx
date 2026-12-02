@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Bar,
   BarChart,
@@ -11,7 +12,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { useIssuerConcentration, type Invoice } from "../../hooks/usePoolChartData";
+import { useIssuerConcentration } from "@/hooks/usePoolChartData";
+import type { Invoice } from "@/types";
+import { getAllInvoices } from "@/lib/api";
 import { SkeletonShimmer } from "./SkeletonLoader";
 
 export interface IssuerConcentrationChartProps {
@@ -75,7 +78,9 @@ export function IssuerConcentrationChart({
   if (error) {
     return (
       <div className="bg-card border border-border/60 rounded-lg p-6 text-center text-muted-foreground">
-        <p className="font-medium">Issuer concentration is temporarily unavailable.</p>
+        <p className="font-medium">
+          Issuer concentration is temporarily unavailable.
+        </p>
       </div>
     );
   }
@@ -84,7 +89,9 @@ export function IssuerConcentrationChart({
     return (
       <div className="bg-card border border-border/60 rounded-lg p-6 text-center text-muted-foreground">
         <h3 className="text-lg font-semibold text-foreground mb-1">{title}</h3>
-        <p>No active funded invoices found to calculate issuer concentration.</p>
+        <p>
+          No active funded invoices found to calculate issuer concentration.
+        </p>
       </div>
     );
   }
@@ -97,20 +104,45 @@ export function IssuerConcentrationChart({
         <div>
           <h3 className="text-lg font-semibold text-foreground">{title}</h3>
           <p className="text-sm text-muted-foreground">
-            Active funded exposure: <span className="font-mono font-medium text-foreground">${concentration.totalExposureUsdc.toLocaleString()} USDC</span> ({concentration.activeCount} invoices)
+            Active funded exposure:{" "}
+            <span className="font-mono font-medium text-foreground">
+              ${concentration.totalExposureUsdc.toLocaleString()} USDC
+            </span>{" "}
+            ({concentration.activeCount} invoices)
           </p>
         </div>
       </div>
 
       <div className="h-72 w-full" role="img" aria-label={summaryText}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartData} layout="vertical" margin={{ top: 5, right: 30, left: 40, bottom: 5 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
-            <XAxis type="number" unit=" USDC" stroke="currentColor" opacity={0.7} />
-            <YAxis type="category" dataKey="name" stroke="currentColor" opacity={0.7} width={110} />
+          <BarChart
+            data={chartData}
+            layout="vertical"
+            margin={{ top: 5, right: 30, left: 40, bottom: 5 }}
+          >
+            <CartesianGrid
+              strokeDasharray="3 3"
+              stroke="currentColor"
+              opacity={0.1}
+            />
+            <XAxis
+              type="number"
+              unit=" USDC"
+              stroke="currentColor"
+              opacity={0.7}
+            />
+            <YAxis
+              type="category"
+              dataKey="name"
+              stroke="currentColor"
+              opacity={0.7}
+              width={110}
+            />
             <Tooltip
               formatter={(value: unknown) => [
-                typeof value === "number" ? `${value.toLocaleString()} USDC` : String(value),
+                typeof value === "number"
+                  ? `${value.toLocaleString()} USDC`
+                  : String(value),
                 "Exposure",
               ]}
               contentStyle={{
@@ -121,7 +153,10 @@ export function IssuerConcentrationChart({
             />
             <Bar dataKey="amountUsdc" radius={[0, 4, 4, 0]}>
               {chartData.map((entry, index) => (
-                <Cell key={`cell-${entry.issuer}`} fill={COLORS[index % COLORS.length]} />
+                <Cell
+                  key={`cell-${entry.issuer}`}
+                  fill={COLORS[index % COLORS.length]}
+                />
               ))}
             </Bar>
           </BarChart>
@@ -133,11 +168,36 @@ export function IssuerConcentrationChart({
         <ul>
           {chartData.map((item) => (
             <li key={item.issuer}>
-              {item.name}: ${item.amountUsdc.toLocaleString()} USDC ({item.percentage}%)
+              {item.name}: ${item.amountUsdc.toLocaleString()} USDC (
+              {item.percentage}%)
             </li>
           ))}
         </ul>
       </div>
     </div>
+  );
+}
+
+/**
+ * Issuer concentration for the LP view, computed from the complete indexed
+ * invoice set (every page, not just the first) so the "Other" bucket and the
+ * displayed total reconcile to the pool's active funded exposure.
+ */
+export function IssuerConcentrationPanel({
+  topLimit,
+}: Pick<IssuerConcentrationChartProps, "topLimit">) {
+  const { data, isLoading, error } = useQuery<Invoice[]>({
+    queryKey: ["invoices", "all", "issuerConcentration"],
+    queryFn: ({ signal }) => getAllInvoices(undefined, { signal }),
+    staleTime: 60_000,
+  });
+
+  return (
+    <IssuerConcentrationChart
+      invoices={data}
+      isLoading={isLoading}
+      error={error}
+      topLimit={topLimit}
+    />
   );
 }
