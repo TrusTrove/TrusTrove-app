@@ -845,6 +845,8 @@ func TestHandleInvoiceRepaid_DB(t *testing.T) {
 	defer tx.Rollback(ctx)
 
 	now := time.Now().Unix()
+	// UpdateInvoiceRepaid only accepts Confirmed invoices (delivery confirmed
+	// by the buyer), matching the contract lifecycle.
 	dbInvoice := &db.DbInvoice{
 		ID:           invoiceIDHex,
 		Issuer:       issuer,
@@ -853,7 +855,7 @@ func TestHandleInvoiceRepaid_DB(t *testing.T) {
 		DiscountBps:  100,
 		FundedAmount: "950000",
 		DueDate:      now + 86400,
-		Status:       "Funded",
+		Status:       "Confirmed",
 		CreatedAt:    now,
 	}
 	_, err = db.InsertInvoice(ctx, tx, dbInvoice)
