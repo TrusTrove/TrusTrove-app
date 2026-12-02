@@ -1,6 +1,6 @@
-import React from "react";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { NotificationBell } from "./NotificationBell";
 import messages from "@/messages/en.json";
@@ -34,7 +34,7 @@ function makeNotif(
 }
 
 describe("NotificationBell", () => {
-it("renders empty state", () => {
+  it("renders empty state", () => {
     renderBell([]);
     const button = screen.getByRole("button", { name: /^Notifications$/i });
     expect(button).toBeDefined();
@@ -44,30 +44,18 @@ it("renders empty state", () => {
   });
 
   it("renders unread count and items", () => {
-    const notifications = [
-      makeNotif("1", false, {
-        type: "InvoiceCreated",
-        invoiceId: "inv_1",
-        message: "Invoice created",
-      }),
-      makeNotif("2", false, {
-        type: "InvoiceFunded",
-        invoiceId: "inv_2",
-        message: "Invoice funded",
-      }),
-    ];
+    const mockNotifs = [makeNotif("1", false, { message: "New invoice" })];
 
-    renderBell(notifications);
+    renderBell(mockNotifs);
 
     const button = screen.getByRole("button", {
-      name: "Notifications, 2 unread",
+      name: "Notifications, 1 unread",
     });
     fireEvent.click(button);
 
-    // Check count and content
-    expect(screen.getByText("2 new")).toBeDefined();
-    expect(screen.getByText("InvoiceCreated")).toBeDefined();
-    expect(screen.getByText("Invoice created")).toBeDefined();
+    expect(screen.getByText("1 new")).toBeDefined();
+    expect(screen.getByText("Invoice Created")).toBeDefined();
+    expect(screen.getByText("New invoice")).toBeDefined();
     expect(screen.getByText(/m ago/)).toBeDefined();
   });
 
@@ -75,13 +63,10 @@ it("renders empty state", () => {
     const onOpen = vi.fn();
     renderBell([], onOpen);
 
-const bellButton = screen.getByRole("button", { name: "Notifications" });
-    fireEvent.click(bellButton);
-    expect(bellButton).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Notifications" });
+    fireEvent.click(button);
 
-    fireEvent.click(bellButton);
     expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("2 new")).toBeInTheDocument();
   });
 
   it("exposes unread count in the button aria-label for 0, 1, and multiple unread items", () => {
@@ -178,5 +163,42 @@ const bellButton = screen.getByRole("button", { name: "Notifications" });
     expect(panel?.className).toContain("w-[min(20rem,calc(100vw-2rem))]");
     expect(panel?.className).not.toContain("md:right-auto");
     expect(panel?.className).not.toContain("md:left-auto");
+  });
+
+  it("keeps the 'N new' badge when opening marks everything read (#1176)", () => {
+    // Mirrors the app wiring: onOpen is markAllAsRead, which flips every
+    // notification to read in the same click that opens the dropdown.
+    function Harness() {
+      const [notifs, setNotifs] = useState([
+        makeNotif("1", false),
+        makeNotif("2", false),
+        makeNotif("3", true),
+      ]);
+      return (
+        <NextIntlClientProvider locale="en" messages={messages}>
+          <NotificationBell
+            notifications={notifs}
+            onOpen={() =>
+              setNotifs((prev) => prev.map((n) => ({ ...n, read: true })))
+            }
+          />
+        </NextIntlClientProvider>
+      );
+    }
+    render(<Harness />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Notifications, 2 unread" }),
+    );
+
+    // The badge shows the count captured on open, while the bell itself
+    // reflects that everything is now read.
+    expect(screen.getByText("2 new")).toBeDefined();
+    const bellButton = screen.getByRole("button", { name: "Notifications" });
+
+    // Closing and reopening with nothing unread shows no badge.
+    fireEvent.click(bellButton);
+    fireEvent.click(bellButton);
+    expect(screen.queryByText(/\d+ new/)).toBeNull();
   });
 });

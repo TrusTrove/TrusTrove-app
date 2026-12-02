@@ -2,7 +2,6 @@ import { useRef, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getInvoices,
-  getFilteredInvoices,
   getAllInvoices,
   getInvoiceByID,
   createInvoice,
@@ -159,56 +158,48 @@ export function useInvoicesList(filters?: {
   };
 }
 
-export function useFilteredInvoicesList(filters?: {
-  status?: string;
-  issuer?: string;
-  page?: number;
-  limit?: number;
-  minAmount?: string;
-  maxAmount?: string;
-  maxDiscount?: string;
-  enabled?: boolean;
-}) {
-  const invoicesQuery = useQuery<PaginatedInvoices>({
-    queryKey: ["invoices", filters],
-    queryFn: () => getFilteredInvoices(filters),
-    refetchInterval: 15000,
-    staleTime: 15000,
-    enabled: filters?.enabled ?? true,
-  });
-
-  return {
-    invoices: invoicesQuery.data?.data ?? [],
-    total: invoicesQuery.data?.total ?? 0,
-    totalPages: invoicesQuery.data?.totalPages ?? 1,
-    page: invoicesQuery.data?.page ?? filters?.page ?? 1,
-    limit: invoicesQuery.data?.limit ?? filters?.limit ?? 20,
-    isLoading: invoicesQuery.isLoading,
-    error: invoicesQuery.error,
-    refetch: invoicesQuery.refetch,
-  };
-}
-
 export function useInvoiceList(filters?: {
   status?: string;
   issuer?: string;
   page?: number;
   limit?: number;
+  enabled?: boolean;
 }) {
   return useInvoicesList(filters);
 }
 
-export function useFilteredInvoiceList(filters?: {
+const EMPTY_INVOICES: Invoice[] = [];
+
+/**
+ * Fetches the complete, unpaged invoice set matching `filters` (see
+ * {@link getAllInvoices}). Use it when a filter the API cannot apply
+ * server-side (amount, discount) must run over every matching invoice, so
+ * counts and pagination can be derived from the filtered set rather than a
+ * single server page.
+ *
+ * @param filters - Optional `status` / `issuer` server-side filters, plus
+ *   `enabled` (default `true`) to gate the query.
+ */
+export function useAllInvoices(filters?: {
   status?: string;
   issuer?: string;
-  page?: number;
-  limit?: number;
-  minAmount?: string;
-  maxAmount?: string;
-  maxDiscount?: string;
   enabled?: boolean;
 }) {
-  return useFilteredInvoicesList(filters);
+  const { enabled = true, ...serverFilters } = filters ?? {};
+  const allQuery = useQuery<Invoice[]>({
+    queryKey: ["invoices", "all", serverFilters],
+    queryFn: ({ signal }) => getAllInvoices(serverFilters, { signal }),
+    refetchInterval: 15000,
+    staleTime: 15000,
+    enabled,
+  });
+
+  return {
+    invoices: allQuery.data ?? EMPTY_INVOICES,
+    isLoading: allQuery.isLoading,
+    error: allQuery.error,
+    refetch: allQuery.refetch,
+  };
 }
 
 export function useInvoiceActions() {
