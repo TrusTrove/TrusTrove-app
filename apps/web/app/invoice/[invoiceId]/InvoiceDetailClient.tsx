@@ -33,6 +33,12 @@ import {
   Share2,
 } from "lucide-react";
 import { formatAmount } from "@/lib/assets";
+import {
+  mutedInvoicesStorageKey,
+  isInvoiceMuted,
+  muteInvoice,
+  unmuteInvoice,
+} from "@/lib/notification-preferences";
 import { truncateAddress } from "@/lib/format";
 import { parseInvoiceResponse } from "@/lib/parsers";
 import { generateInvoicePdf } from "@/lib/invoicePdf";
@@ -82,7 +88,7 @@ export default function InvoiceDetailClient({
   // One key at a time keeps the "copied" feedback mutually exclusive, and a
   // single timer makes the reset easy to clean up on unmount (and when another
   // copy is triggered before the previous one expires).
-  type CopyKey = "id" | "issuer" | "buyer" | "link" | string;
+  type CopyKey = "id" | "issuer" | "buyer" | "paymentRef" | "link" | string;
   const [copiedKey, setCopiedKey] = useState<CopyKey | null>(null);
   const [copyFailedKey, setCopyFailedKey] = useState<CopyKey | null>(null);
   const [copyAnnouncement, setCopyAnnouncement] = useState("");
@@ -90,6 +96,28 @@ export default function InvoiceDetailClient({
   const [invoiceUrl, setInvoiceUrl] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const address = useWalletStore((s) => s.address);
+  const [muted, setMuted] = useState(false);
+
+  useEffect(() => {
+    if (address && invoiceId) {
+      setMuted(isInvoiceMuted(mutedInvoicesStorageKey(address), invoiceId));
+    } else {
+      setMuted(false);
+    }
+  }, [address, invoiceId]);
+
+  const toggleMute = () => {
+    if (!address) return;
+    const storageKey = mutedInvoicesStorageKey(address);
+    if (muted) {
+      unmuteInvoice(storageKey, invoiceId);
+      setMuted(false);
+    } else {
+      muteInvoice(storageKey, invoiceId);
+      setMuted(true);
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -400,6 +428,48 @@ export default function InvoiceDetailClient({
                 <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 p-2.5 bg-background/40 rounded border border-border/30">
                   <div className="space-y-0.5">
                     <span className="text-[10px] text-muted-foreground font-bold uppercase block">
+                      Buyer Payment Reference
+                    </span>
+                    <span className="text-foreground break-all select-all font-bold">
+                      TT-PAY-{invoice.id.slice(0, 16).toUpperCase()}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground block mt-1">
+                      Note: Off-chain fiat or wire transfers do not
+                      automatically settle this on-chain invoice.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(
+                        `TT-PAY-${invoice.id.slice(0, 16).toUpperCase()}`,
+                        "paymentRef",
+                      )
+                    }
+                    className="self-end sm:self-center border border-border bg-card text-muted-foreground hover:text-foreground px-2 py-1 rounded flex items-center gap-1 min-h-[32px]"
+                    aria-label="Copy buyer payment reference"
+                  >
+                    {copyFailedKey === "paymentRef" ? (
+                      <CircleAlert
+                        className="w-3 h-3 text-destructive"
+                        aria-hidden="true"
+                      />
+                    ) : copiedKey === "paymentRef" ? (
+                      <Check
+                        className="w-3 h-3 text-success"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    <span aria-hidden="true">
+                      {copiedKey === "paymentRef" ? "COPIED" : "COPY"}
+                    </span>
+                  </button>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 p-2.5 bg-background/40 rounded border border-border/30">
+                  <div className="space-y-0.5">
+                    <span className="text-[10px] text-muted-foreground font-bold uppercase block">
                       SME Issuer (Vendor)
                     </span>
                     <span className="text-foreground break-all select-all font-bold">
@@ -550,6 +620,31 @@ export default function InvoiceDetailClient({
                 </div>
               </div>
             </div>
+
+            {address && (
+              <div className="bg-card border border-border rounded-lg p-5 space-y-4">
+                <h2 className="text-xs font-bold font-mono text-foreground uppercase tracking-wider border-b border-border/40 pb-2 flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-primary" />
+                  Notification Muting
+                </h2>
+                <div className="space-y-3 text-xs font-mono">
+                  <p className="text-muted-foreground">
+                    {muted
+                      ? "Notifications for this invoice are currently muted."
+                      : "Mute local notifications for this invoice without affecting others."}
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={toggleMute}
+                  >
+                    {muted
+                      ? "Unmute Invoice Notifications"
+                      : "Mute Invoice Notifications"}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div className="bg-card border border-border rounded-lg p-5 space-y-4">
               <h2 className="text-xs font-bold font-mono text-foreground uppercase tracking-wider border-b border-border/40 pb-2 flex items-center gap-1.5">

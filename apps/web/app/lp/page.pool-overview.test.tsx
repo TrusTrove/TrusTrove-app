@@ -60,6 +60,9 @@ vi.mock("@/components/shared/WalletConnect", () => ({
   WalletConnect: () => null,
 }));
 
+vi.mock("@/components/shared/IssuerConcentrationChart", () => ({
+  IssuerConcentrationPanel: () => null,
+}));
 vi.mock("@/components/shared/SimulationPreview", () => ({
   SimulationPreview: () => null,
 }));

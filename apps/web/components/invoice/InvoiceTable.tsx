@@ -10,8 +10,8 @@ import React, {
 } from "react";
 import Link from "next/link";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { formatAmount } from "@/lib/assets";
 import { Invoice } from "@/types";
+import { AmountTooltip } from "@/components/AmountTooltip";
 import { Button } from "@/components/ui/button";
 import { InvoiceStatus } from "./InvoiceStatus";
 import { InvoiceCard } from "./InvoiceCard";
@@ -774,7 +774,11 @@ export function InvoiceTable({
                               style={{ flex }}
                               className="font-bold text-foreground"
                             >
-                              {formatAmount(invoice.faceValue, invoice.asset)}
+                              <AmountTooltip
+                                amount={invoice.faceValue}
+                                asset={invoice.asset}
+                                className="cursor-help"
+                              />
                             </td>
                           );
                         }
