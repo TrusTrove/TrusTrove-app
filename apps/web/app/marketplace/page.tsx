@@ -16,6 +16,7 @@ import { InvoiceCompareModal } from "@/components/invoice/InvoiceCompareModal";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { useInvoiceList } from "@/hooks/useInvoices";
 import { usePool } from "@/hooks/usePool";
+import { IndexedDataStatus } from "@/components/shared/IndexedDataStatus";
 import { useWalletStore } from "@/store/wallet";
 import { useProfile } from "@/hooks/useProfile";
 import { Invoice } from "@/types";
@@ -346,6 +347,10 @@ export default function Marketplace() {
               <p className="text-muted-foreground text-xs font-mono mt-1">
                 {t("header.description")}
               </p>
+              <IndexedDataStatus
+                queryKeys={[["invoices"], ["poolStats"]]}
+                className="mt-3"
+              />
             </div>
 
             {/* Top Available Liquidity indicator */}

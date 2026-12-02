@@ -4,6 +4,10 @@ import { describe, it, expect, vi } from "vitest";
 import { axe } from "vitest-axe";
 import { renderWithProviders } from "@/test-utils/renderWithProviders";
 
+vi.mock("@/components/shared/IndexedDataStatus", () => ({
+  IndexedDataStatus: () => null,
+}));
+
 vi.mock("@/store/wallet", () => ({
   useWalletStore: (selector: any) => {
     const state = {

@@ -20,6 +20,10 @@ const state = vi.hoisted(() => ({
   isStatsLoading: false,
 }));
 
+vi.mock("@/components/shared/IndexedDataStatus", () => ({
+  IndexedDataStatus: () => null,
+}));
+
 vi.mock("next/link", () => ({
   default: ({
     children,

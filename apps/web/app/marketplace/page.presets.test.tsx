@@ -13,6 +13,10 @@ const { wallet } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/components/shared/IndexedDataStatus", () => ({
+  IndexedDataStatus: () => null,
+}));
+
 vi.mock("@/store/wallet", () => ({
   useWalletStore: (selector: any) => (selector ? selector(wallet) : wallet),
 }));

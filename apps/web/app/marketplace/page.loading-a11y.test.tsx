@@ -5,6 +5,10 @@ import { renderWithProviders } from "@/test-utils/renderWithProviders";
 
 // #990: the marketplace's "Syncing..." label and the result count were purely
 // visual, so filter changes and in-flight refetches went unannounced.
+vi.mock("@/components/shared/IndexedDataStatus", () => ({
+  IndexedDataStatus: () => null,
+}));
+
 vi.mock("@/store/wallet", () => ({
   useWalletStore: (selector: any) => {
     const state = {

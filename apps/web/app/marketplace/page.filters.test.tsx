@@ -3,6 +3,10 @@ import { screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderWithProviders } from "@/test-utils/renderWithProviders";
 
+vi.mock("@/components/shared/IndexedDataStatus", () => ({
+  IndexedDataStatus: () => null,
+}));
+
 vi.mock("@/store/wallet", () => ({
   useWalletStore: (selector: any) => {
     const state = {

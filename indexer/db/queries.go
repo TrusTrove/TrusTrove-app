@@ -270,8 +270,12 @@ func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, erro
 }
 
 func GetInvoicesPage(ctx context.Context, status, issuer string, limit, offset int) ([]*DbInvoice, int, error) {
-	predicates := make([]string, 0, 2)
-	filterArgs := make([]any, 0, 2)
+	return GetInvoicesPageWithDueDateWindow(ctx, status, issuer, nil, nil, limit, offset)
+}
+
+func GetInvoicesPageWithDueDateWindow(ctx context.Context, status, issuer string, dueDateFrom, dueDateTo *int64, limit, offset int) ([]*DbInvoice, int, error) {
+	predicates := make([]string, 0, 4)
+	filterArgs := make([]any, 0, 4)
 
 	if status != "" {
 		predicates = append(predicates, fmt.Sprintf("status = $%d", len(filterArgs)+1))
@@ -280,6 +284,14 @@ func GetInvoicesPage(ctx context.Context, status, issuer string, limit, offset i
 	if issuer != "" {
 		predicates = append(predicates, fmt.Sprintf("issuer = $%d", len(filterArgs)+1))
 		filterArgs = append(filterArgs, issuer)
+	}
+	if dueDateFrom != nil {
+		predicates = append(predicates, fmt.Sprintf("due_date >= $%d", len(filterArgs)+1))
+		filterArgs = append(filterArgs, *dueDateFrom)
+	}
+	if dueDateTo != nil {
+		predicates = append(predicates, fmt.Sprintf("due_date <= $%d", len(filterArgs)+1))
+		filterArgs = append(filterArgs, *dueDateTo)
 	}
 
 	whereClause := ""

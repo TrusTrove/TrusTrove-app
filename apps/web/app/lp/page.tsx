@@ -9,6 +9,7 @@ import {
   PoolStatsPanelSkeleton,
 } from "@/components/shared/SkeletonLoader";
 import { usePool } from "@/hooks/usePool";
+import { IndexedDataStatus } from "@/components/shared/IndexedDataStatus";
 import { useRecentEvents } from "@/hooks/useEvents";
 import { useWalletStore } from "@/store/wallet";
 import { useConfirmDialogStore } from "@/store/confirmDialog";
@@ -289,6 +290,10 @@ export default function LPDashboard() {
             Supply USDC liquidity, track pool performance, and manage your
             position.
           </p>
+          <IndexedDataStatus
+            queryKeys={[["poolStats"], ["lpPosition"]]}
+            className="mt-3"
+          />
         </div>
 
         <section aria-labelledby="pool-overview-heading" className="space-y-3">
