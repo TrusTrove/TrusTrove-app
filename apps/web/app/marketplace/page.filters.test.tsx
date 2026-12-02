@@ -24,17 +24,33 @@ vi.mock("@/hooks/useProfile", () => ({
 }));
 
 // Face values in stroops: 0.1, 1 and 10 units.
-vi.mock("@/hooks/useInvoices", () => ({
-  useInvoiceList: vi.fn(() => ({
-    invoices: [
+const { mockInvoices, mockUseInvoiceList, mockUseAllInvoices } = vi.hoisted(
+  () => {
+    const mockInvoices = [
       { id: 1, faceValue: 1_000_000n, discountBps: 100, status: "Pending" },
-      { id: 2, faceValue: 10_000_000n, discountBps: 100, status: "Pending" },
+      { id: 2, faceValue: 10_000_000n, discountBps: 300, status: "Pending" },
       { id: 3, faceValue: 100_000_000n, discountBps: 100, status: "Pending" },
-    ],
-    isLoading: false,
-    total: 3,
-    totalPages: 1,
-  })),
+    ];
+    return {
+      mockInvoices,
+      // A single server page: the API cannot filter by amount or discount.
+      mockUseInvoiceList: vi.fn(() => ({
+        invoices: mockInvoices,
+        isLoading: false,
+        total: 3,
+        totalPages: 1,
+      })),
+      mockUseAllInvoices: vi.fn(() => ({
+        invoices: mockInvoices,
+        isLoading: false,
+      })),
+    };
+  },
+);
+
+vi.mock("@/hooks/useInvoices", () => ({
+  useInvoiceList: mockUseInvoiceList,
+  useAllInvoices: mockUseAllInvoices,
 }));
 
 vi.mock("@/hooks/usePool", () => ({
@@ -51,12 +67,36 @@ vi.mock("@/components/shared/PageLayout", () => ({
 }));
 
 vi.mock("@/components/invoice/InvoiceTable", () => ({
-  InvoiceTable: ({ invoices }: { invoices: { id: number }[] }) => (
-    <ul data-testid="invoice-table">
-      {invoices.map((inv) => (
-        <li key={inv.id}>invoice-{inv.id}</li>
-      ))}
-    </ul>
+  InvoiceTable: ({
+    invoices,
+    pagination,
+  }: {
+    invoices: { id: number }[];
+    pagination?: {
+      page: number;
+      total: number;
+      totalPages: number;
+      onPageChange: (page: number) => void;
+      onLimitChange: (limit: number) => void;
+    };
+  }) => (
+    <div>
+      <ul data-testid="invoice-table">
+        {invoices.map((inv) => (
+          <li key={inv.id}>invoice-{inv.id}</li>
+        ))}
+      </ul>
+      {pagination && (
+        <>
+          <span data-testid="table-total">{pagination.total}</span>
+          <span data-testid="table-pages">{pagination.totalPages}</span>
+          <button onClick={() => pagination.onLimitChange(1)}>limit-1</button>
+          <button onClick={() => pagination.onPageChange(pagination.page + 1)}>
+            next-page
+          </button>
+        </>
+      )}
+    </div>
   ),
 }));
 
@@ -105,5 +145,58 @@ describe("Marketplace value filters", () => {
     });
 
     expect(visibleIds()).toEqual(["invoice-3", "invoice-2", "invoice-1"]);
+  });
+
+  it("does not apply value filters to a single server page", () => {
+    renderWithProviders(<Marketplace />);
+
+    fireEvent.change(screen.getByLabelText("Max Value"), {
+      target: { value: "5" },
+    });
+
+    // The full set is fetched and filtered; the paged query is disabled.
+    expect(mockUseAllInvoices).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(mockUseInvoiceList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
+  it("keeps totals and pages consistent while paginating a filtered set", () => {
+    renderWithProviders(<Marketplace />);
+
+    // Max discount 200 bps excludes invoice-2 (300 bps): 2 matches remain.
+    fireEvent.change(screen.getByLabelText("Maximum discount rate"), {
+      target: { value: "200" },
+    });
+    fireEvent.click(screen.getByText("limit-1"));
+
+    expect(screen.getByTestId("table-total")).toHaveTextContent("2");
+    expect(screen.getByTestId("table-pages")).toHaveTextContent("2");
+    expect(visibleIds()).toEqual(["invoice-3"]);
+
+    fireEvent.click(screen.getByText("next-page"));
+    expect(screen.getByTestId("table-total")).toHaveTextContent("2");
+    expect(visibleIds()).toEqual(["invoice-1"]);
+    expect(mockInvoices).toHaveLength(3);
+  });
+
+  it("uses server pagination when no value filter is active", () => {
+    window.localStorage.setItem(
+      "trusttrove:marketplace:filters",
+      JSON.stringify({
+        statusFilter: "Listed",
+        minAmount: "",
+        maxAmount: "",
+        maxDiscount: "",
+      }),
+    );
+    renderWithProviders(<Marketplace />);
+
+    expect(mockUseInvoiceList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: true, page: 1 }),
+    );
+    expect(screen.getByTestId("table-total")).toHaveTextContent("3");
   });
 });

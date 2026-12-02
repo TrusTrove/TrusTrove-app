@@ -163,8 +163,43 @@ export function useInvoiceList(filters?: {
   issuer?: string;
   page?: number;
   limit?: number;
+  enabled?: boolean;
 }) {
   return useInvoicesList(filters);
+}
+
+const EMPTY_INVOICES: Invoice[] = [];
+
+/**
+ * Fetches the complete, unpaged invoice set matching `filters` (see
+ * {@link getAllInvoices}). Use it when a filter the API cannot apply
+ * server-side (amount, discount) must run over every matching invoice, so
+ * counts and pagination can be derived from the filtered set rather than a
+ * single server page.
+ *
+ * @param filters - Optional `status` / `issuer` server-side filters, plus
+ *   `enabled` (default `true`) to gate the query.
+ */
+export function useAllInvoices(filters?: {
+  status?: string;
+  issuer?: string;
+  enabled?: boolean;
+}) {
+  const { enabled = true, ...serverFilters } = filters ?? {};
+  const allQuery = useQuery<Invoice[]>({
+    queryKey: ["invoices", "all", serverFilters],
+    queryFn: ({ signal }) => getAllInvoices(serverFilters, { signal }),
+    refetchInterval: 15000,
+    staleTime: 15000,
+    enabled,
+  });
+
+  return {
+    invoices: allQuery.data ?? EMPTY_INVOICES,
+    isLoading: allQuery.isLoading,
+    error: allQuery.error,
+    refetch: allQuery.refetch,
+  };
 }
 
 export function useInvoiceActions() {
