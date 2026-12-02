@@ -1,18 +1,29 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+/** Every role the app can act as. Single source of truth for the role union. */
+export const ROLES = ["issuer", "buyer", "lp"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Narrows an untrusted value (a `<select>` value, persisted storage) to a Role. */
+export function isRole(value: unknown): value is Role {
+  return (
+    typeof value === "string" && (ROLES as readonly string[]).includes(value)
+  );
+}
+
 interface WalletState {
   address: string | null;
   connected: boolean;
   network: string | null;
   token: string | null;
-  role: "issuer" | "buyer" | "lp";
+  role: Role;
   connect: (address: string, network: string) => void;
   disconnect: () => void;
   setAddress: (address: string | null) => void;
   setNetwork: (network: string | null) => void;
   setToken: (token: string | null) => void;
-  setRole: (role: "issuer" | "buyer" | "lp") => void;
+  setRole: (role: Role) => void;
 }
 
 export const useWalletStore = create<WalletState>()(
@@ -46,7 +57,8 @@ export const useWalletStore = create<WalletState>()(
       // Restore preferences only, and discard legacy persisted session fields so
       // consumers never query with an address while the UI is disconnected.
       merge: (persistedState, currentState) => {
-        const persisted = persistedState as Partial<WalletState> | undefined;
+        const persistedRole = (persistedState as { role?: unknown } | undefined)
+          ?.role;
 
         return {
           ...currentState,
@@ -54,7 +66,8 @@ export const useWalletStore = create<WalletState>()(
           connected: false,
           network: null,
           token: null,
-          role: persisted?.role ?? currentState.role,
+          // localStorage is untrusted: only restore a value inside the role union.
+          role: isRole(persistedRole) ? persistedRole : currentState.role,
         };
       },
     },
