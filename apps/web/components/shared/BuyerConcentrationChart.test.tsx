@@ -127,13 +127,8 @@ describe("BuyerConcentrationChart", () => {
     renderWithClient(
       <BuyerConcentrationChart invoices={invoicesWithMissingBuyer} />,
     );
-    expect(
-      screen.getByText(
-        (content, node) =>
-          node?.textContent?.includes(
-            "Notice: Some funded exposure lacks complete buyer identity data",
-          ) ?? false,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Notice: Some funded exposure lacks complete buyer identity data",
+    );
   });
 });
