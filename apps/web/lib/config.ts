@@ -1,23 +1,47 @@
+/**
+ * The Stellar network the web app is built for, derived from
+ * `NEXT_PUBLIC_STELLAR_NETWORK`.
+ *
+ * @property name - Canonical app network name (`"testnet"` or `"mainnet"`).
+ * @property freighterNetwork - Network id Freighter uses for `setNetwork` and
+ *   `signTransaction` (`"TESTNET"` or `"PUBLIC"`).
+ * @property walletNetwork - The lower-cased network name Freighter reports via
+ *   `getNetworkDetails`, used to detect a wallet on the wrong network.
+ * @property label - Human-readable network name for UI copy.
+ */
 export interface NetworkConfig {
-  name: string;
-  freighterNetwork: string;
-  label: string;
+  name: "testnet" | "mainnet";
+  freighterNetwork: "TESTNET" | "PUBLIC";
+  walletNetwork: "testnet" | "public";
+  label: "Testnet" | "Mainnet";
 }
 
+const TESTNET: NetworkConfig = {
+  name: "testnet",
+  freighterNetwork: "TESTNET",
+  walletNetwork: "testnet",
+  label: "Testnet",
+};
+
+const MAINNET: NetworkConfig = {
+  name: "mainnet",
+  freighterNetwork: "PUBLIC",
+  walletNetwork: "public",
+  label: "Mainnet",
+};
+
+/**
+ * Single source of truth for the expected Stellar network. Accepts
+ * `mainnet`, `public` or `pubnet` (any case) for mainnet; anything else,
+ * including an unset variable, falls back to testnet.
+ */
 export function getExpectedNetwork(): NetworkConfig {
-  const raw = (process.env.NEXT_PUBLIC_STELLAR_NETWORK || "testnet").toLowerCase();
-  if (raw === "mainnet" || raw === "pubnet") {
-    return {
-      name: "mainnet",
-      freighterNetwork: "PUBLIC",
-      label: "SOROBAN MAINNET",
-    };
-  }
-  return {
-    name: "testnet",
-    freighterNetwork: "TESTNET",
-    label: "SOROBAN TESTNET — PROTOCOL V1.0",
-  };
+  const raw = (process.env.NEXT_PUBLIC_STELLAR_NETWORK ?? "")
+    .trim()
+    .toLowerCase();
+  return raw === "mainnet" || raw === "public" || raw === "pubnet"
+    ? MAINNET
+    : TESTNET;
 }
 
 const REQUIRED_ENV_VARS = [
