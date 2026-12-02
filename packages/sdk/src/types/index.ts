@@ -203,10 +203,8 @@ export function allowedActions(
 export function isTransitionAllowed(
   from: InvoiceStatus,
   to: InvoiceStatus | "viewStatus",
-  role: "issuer" | "buyer",
+  _role: "issuer" | "buyer",
 ): boolean {
-  // Suppress unused warning
-  void role;
   // viewStatus is always allowed
   if (to === "viewStatus") return true;
 
