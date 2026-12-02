@@ -15,32 +15,42 @@ export function truncateAddress(addr: string): string {
 }
 
 export interface PoolLiquidityStats {
+  /** USDC (stroops) the pool can still deploy into new invoices. */
   availableLiquidity: bigint;
-  maxCapacity: bigint;
+  /** Share of pool capital already deployed, in basis points (10000 = 100%). */
+  utilizationRateBps?: number;
 }
 
 export type FundingCapacityStatus =
-  "fundable" | "capacity-limited" | "unavailable";
+  | "fundable"
+  | "capacity-limited"
+  | "unavailable";
 
 /**
- * Determines the funding capacity status for an invoice given pool stats.
+ * Classifies whether the pool can fund an invoice right now.
  *
- * @param requiredAmount - The amount required to fully fund the invoice.
- * @param poolStats - The current pool liquidity and capacity stats.
- * @returns The funding capacity status.
+ * - `fundable`: available liquidity covers the full funding amount.
+ * - `capacity-limited`: some liquidity is free but less than the invoice needs.
+ * - `unavailable`: no free liquidity, the pool is fully utilized, or pool
+ *   stats are unknown/invalid.
+ *
+ * @param requiredAmount - Stroops the pool must pay out to fund the invoice.
+ * @param poolStats - Current pool liquidity and utilization.
  */
 export function getFundingCapacityStatus(
   requiredAmount: bigint,
   poolStats?: PoolLiquidityStats | null,
 ): FundingCapacityStatus {
-  if (!poolStats || poolStats.availableLiquidity < 0n || requiredAmount < 0n) {
+  if (
+    !poolStats ||
+    typeof poolStats.availableLiquidity !== "bigint" ||
+    poolStats.availableLiquidity <= 0n ||
+    requiredAmount <= 0n ||
+    (poolStats.utilizationRateBps ?? 0) >= 10_000
+  ) {
     return "unavailable";
   }
-  if (poolStats.availableLiquidity >= requiredAmount) {
-    return "fundable";
-  }
-  if (poolStats.availableLiquidity > 0n) {
-    return "capacity-limited";
-  }
-  return "unavailable";
+  return poolStats.availableLiquidity >= requiredAmount
+    ? "fundable"
+    : "capacity-limited";
 }

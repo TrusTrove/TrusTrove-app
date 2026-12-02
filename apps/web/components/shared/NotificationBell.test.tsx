@@ -68,39 +68,43 @@ describe("NotificationBell", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("filters notifications by activity category", () => {
-    const mockNotifs = [
-      {
-        id: "1",
-        type: "Invoice Funded",
-        invoiceId: "inv1",
-        message: "INV#1 funded",
-        timestamp: Date.now() / 1000 - 60,
-        read: false,
-      },
-      {
-        id: "2",
+  it("filters notifications by activity category without changing read status", () => {
+    const notifs = [
+      makeNotif("1", false, { type: "Invoice Funded", message: "INV#1 funded" }),
+      makeNotif("2", true, {
         type: "Delivery Confirmed",
-        invoiceId: "inv2",
         message: "INV#2 confirmed",
-        timestamp: Date.now() / 1000 - 120,
-        read: true,
-      },
+      }),
     ];
-
-    render(<NotificationBell notifications={mockNotifs} />);
+    renderBell(notifs);
 
     fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
-    expect(screen.getByText("Invoice Funded")).toBeDefined();
-    expect(screen.getByText("Delivery Confirmed")).toBeDefined();
+    expect(screen.getByText("INV#1 funded")).toBeDefined();
+    expect(screen.getByText("INV#2 confirmed")).toBeDefined();
+    expect(screen.getByRole("tab", { name: "All (2)" })).toBeDefined();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Delivery" }));
-    expect(screen.queryByText("Invoice Funded")).toBeNull();
-    expect(screen.getByText("Delivery Confirmed")).toBeDefined();
+    fireEvent.click(screen.getByRole("tab", { name: "Delivery (1)" }));
+    expect(screen.queryByText("INV#1 funded")).toBeNull();
+    expect(screen.getByText("INV#2 confirmed")).toBeDefined();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Funding" }));
-    expect(screen.getByText("Invoice Funded")).toBeDefined();
-    expect(screen.queryByText("Delivery Confirmed")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Funding (1)" }));
+    expect(screen.getByText("INV#1 funded")).toBeDefined();
+    expect(screen.queryByText("INV#2 confirmed")).toBeNull();
+
+    // Filtering is view-only: the unread count is unchanged.
+    expect(
+      screen.getByRole("button", { name: "Notifications, 1 unread" }),
+    ).toBeDefined();
+    expect(notifs[0].read).toBe(false);
+  });
+
+  it("shows an empty state for a category with no activity", () => {
+    renderBell([makeNotif("1", false, { type: "Invoice Funded" })]);
+
+    fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
+    fireEvent.click(screen.getByRole("tab", { name: "Delivery (0)" }));
+
+    expect(screen.getByText("No matching activity")).toBeDefined();
   });
 
   it("exposes unread count in the button aria-label for 0, 1, and multiple unread items", () => {

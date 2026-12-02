@@ -8,25 +8,27 @@ import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 export type NotificationFilter = "all" | "invoice" | "funding" | "delivery";
 
-function matchesActivityFilter(
+// Notification types (see types/notifications.ts) grouped into the activity
+// categories offered by the filter. Unknown types only appear under "All".
+const CATEGORY_TYPES: Record<Exclude<NotificationFilter, "all">, string[]> = {
+  invoice: ["Invoice Created", "Invoice Listed"],
+  funding: ["Invoice Funded", "Invoice Repaid", "Invoice Defaulted"],
+  delivery: ["Invoice Shipped", "Delivery Confirmed"],
+};
+
+const FILTER_TABS: ReadonlyArray<readonly [NotificationFilter, string]> = [
+  ["all", "All"],
+  ["invoice", "Invoices"],
+  ["funding", "Funding"],
+  ["delivery", "Delivery"],
+];
+
+export function matchesActivityFilter(
   notif: NotificationEvent,
   filter: NotificationFilter,
 ): boolean {
   if (filter === "all") return true;
-  const kind = notif.type.toLowerCase();
-  if (filter === "funding") {
-    return (
-      kind.includes("funded") ||
-      kind.includes("listed") ||
-      kind.includes("repaid") ||
-      kind.includes("defaulted") ||
-      kind.includes("pool")
-    );
-  }
-  if (filter === "delivery") {
-    return kind.includes("shipped") || kind.includes("delivery");
-  }
-  return kind.includes("invoice") || kind.includes("created");
+  return CATEGORY_TYPES[filter].includes(notif.type);
 }
 
 export function NotificationBell({
@@ -134,14 +136,7 @@ export function NotificationBell({
                 role="tablist"
                 aria-label="Filter notifications by activity"
               >
-                {(
-                  [
-                    ["all", "All"],
-                    ["invoice", "Invoices"],
-                    ["funding", "Funding"],
-                    ["delivery", "Delivery"],
-                  ] as const
-                ).map(([key, label]) => (
+                {FILTER_TABS.map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
@@ -154,7 +149,10 @@ export function NotificationBell({
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {label}
+                    {`${label} (${
+                      notifications.filter((n) => matchesActivityFilter(n, key))
+                        .length
+                    })`}
                   </button>
                 ))}
               </div>
