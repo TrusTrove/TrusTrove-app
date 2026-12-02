@@ -772,7 +772,7 @@ func TestHandleInvoiceFunded_DB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	dbInvoice := &db.DbInvoice{
 		ID:           invoiceIDHex,
@@ -842,7 +842,7 @@ func TestHandleInvoiceRepaid_DB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().Unix()
 	// UpdateInvoiceRepaid only accepts Confirmed invoices (delivery confirmed
@@ -908,7 +908,7 @@ func TestHandleInvoiceDefaulted_DB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().Unix()
 	dbInvoice := &db.DbInvoice{
