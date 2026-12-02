@@ -6,7 +6,8 @@ import {
 } from "@/lib/format";
 
 const STATUS_STYLES: Record<FundingCapacityStatus, string> = {
-  fundable: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
+  fundable:
+    "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
   "capacity-limited":
     "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30",
   unavailable: "bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30",
@@ -20,8 +21,7 @@ const STATUS_LABELS: Record<FundingCapacityStatus, string> = {
 
 const STATUS_DESCRIPTIONS: Record<FundingCapacityStatus, string> = {
   fundable: "Pool liquidity covers this invoice in full.",
-  "capacity-limited":
-    "Pool liquidity is below the amount this invoice needs.",
+  "capacity-limited": "Pool liquidity is below the amount this invoice needs.",
   unavailable: "The pool has no free liquidity for new funding right now.",
 };
 

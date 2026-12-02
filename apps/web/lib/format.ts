@@ -22,9 +22,7 @@ export interface PoolLiquidityStats {
 }
 
 export type FundingCapacityStatus =
-  | "fundable"
-  | "capacity-limited"
-  | "unavailable";
+  "fundable" | "capacity-limited" | "unavailable";
 
 /**
  * Classifies whether the pool can fund an invoice right now.

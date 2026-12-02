@@ -70,7 +70,10 @@ describe("NotificationBell", () => {
 
   it("filters notifications by activity category without changing read status", () => {
     const notifs = [
-      makeNotif("1", false, { type: "Invoice Funded", message: "INV#1 funded" }),
+      makeNotif("1", false, {
+        type: "Invoice Funded",
+        message: "INV#1 funded",
+      }),
       makeNotif("2", true, {
         type: "Delivery Confirmed",
         message: "INV#2 confirmed",
