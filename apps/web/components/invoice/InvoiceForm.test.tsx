@@ -115,7 +115,9 @@ describe("InvoiceForm Component Boundary Tests", () => {
       expect(screen.getByText(/abc123hash/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /back to edit|edit terms/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /back to edit|edit terms/i }),
+    );
 
     expect((buyerInput as HTMLInputElement).value).toBe(
       "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
@@ -142,6 +144,9 @@ describe("InvoiceForm Component Boundary Tests", () => {
     const faceValueInput = screen.getByPlaceholderText(/50,000\.00/i);
     fireEvent.change(faceValueInput, { target: { value: "1500" } });
 
+    const fpInput = screen.getByPlaceholderText(/sha-256 document hash/i);
+    fireEvent.change(fpInput, { target: { value: "abc123hash" } });
+
     // Click the next step button
     fireEvent.click(
       screen.getByRole("button", { name: /review financing terms/i }),
@@ -149,7 +154,9 @@ describe("InvoiceForm Component Boundary Tests", () => {
 
     // Should show validation error for buyer address
     await waitFor(() => {
-      expect(screen.getByText(/valid stellar public key/i)).toBeInTheDocument();
+      expect(
+        screen.getAllByText(/valid stellar public key/i).length,
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -169,12 +176,15 @@ describe("InvoiceForm Component Boundary Tests", () => {
     fireEvent.change(screen.getByPlaceholderText(/50,000\.00/i), {
       target: { value: "1500" },
     });
+    fireEvent.change(screen.getByPlaceholderText(/sha-256 document hash/i), {
+      target: { value: "abc123hash" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: /review financing terms/i }),
     );
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/valid stellar public key/i);
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts[0]).toHaveTextContent(/valid stellar public key/i);
   });
 
   it("rejects a due date less than 7 days from today", async () => {
@@ -192,6 +202,10 @@ describe("InvoiceForm Component Boundary Tests", () => {
     const faceValueInput = screen.getByPlaceholderText(/50,000\.00/i);
     fireEvent.change(faceValueInput, { target: { value: "1500" } });
 
+    fireEvent.change(screen.getByPlaceholderText(/sha-256 document hash/i), {
+      target: { value: "abc123hash" },
+    });
+
     // Set due date to 3 days from today (below the 7-day minimum)
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
     const threeDays = new Date();
@@ -206,8 +220,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/at least 7 days from today/i),
-      ).toBeInTheDocument();
+        screen.getAllByText(/at least 7 days from today/i).length,
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -226,6 +240,10 @@ describe("InvoiceForm Component Boundary Tests", () => {
     const faceValueInput = screen.getByPlaceholderText(/50,000\.00/i);
     fireEvent.change(faceValueInput, { target: { value: "1500" } });
 
+    fireEvent.change(screen.getByPlaceholderText(/sha-256 document hash/i), {
+      target: { value: "abc123hash" },
+    });
+
     // Set due date to 400 days from today (above the 365-day maximum)
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
     const fourHundredDays = new Date();
@@ -240,8 +258,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/within 365 days from today/i),
-      ).toBeInTheDocument();
+        screen.getAllByText(/within 365 days from today/i).length,
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -300,6 +318,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
       });
       const faceValueInput = screen.getByPlaceholderText(/50,000\.00/i);
       fireEvent.change(faceValueInput, { target: { value: "1500" } });
+      const fpInput = screen.getByPlaceholderText(/sha-256 document hash/i);
+      fireEvent.change(fpInput, { target: { value: "abc123hash" } });
       const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 8);
@@ -342,7 +362,7 @@ describe("InvoiceForm Component Boundary Tests", () => {
     ).toBe(false);
 
     await waitFor(() => {
-      expect(screen.getByText(/cancelled/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/cancelled/i).length).toBeGreaterThan(0);
     });
   });
 });
