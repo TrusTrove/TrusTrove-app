@@ -143,10 +143,20 @@ export function BuyerConcentrationChart({
         <h2 className="text-sm font-bold uppercase tracking-wider text-foreground">
           {title}
         </h2>
-        <p className="mt-3 rounded-lg border border-border bg-card p-6 text-center text-sm text-muted-foreground">
-          No funded buyer exposure recorded yet. Concentration metrics will
-          appear here once invoices are funded.
-        </p>
+        {hasMissingIdentity ? (
+          <p
+            className="mt-3 rounded-lg border border-amber-500/40 bg-amber-950/10 p-6 text-center text-sm text-amber-400"
+            role="alert"
+          >
+            Notice: Some funded exposure lacks complete buyer identity data, so
+            buyer concentration is unavailable.
+          </p>
+        ) : (
+          <p className="mt-3 rounded-lg border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+            No funded buyer exposure recorded yet. Concentration metrics will
+            appear here once invoices are funded.
+          </p>
+        )}
       </section>
     );
   }

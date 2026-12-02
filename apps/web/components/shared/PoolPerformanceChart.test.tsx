@@ -113,22 +113,13 @@ describe("PoolMaturityDistributionChart", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("0-30d")).toBeInTheDocument();
     expect(screen.getByText("Overdue")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (content, node) =>
-          (node?.textContent?.includes("100.00") &&
-            node?.textContent?.includes("33.3%")) ??
-          false,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (content, node) =>
-          (node?.textContent?.includes("200.00") &&
-            node?.textContent?.includes("66.7%")) ??
-          false,
-      ),
-    ).toBeInTheDocument();
+    // 10 days out lands in 0-30d; 5 days overdue lands in Overdue.
+    const nearBand = screen.getByTestId("maturity-band-0-30d");
+    expect(nearBand).toHaveTextContent("100.00");
+    expect(nearBand).toHaveTextContent("33.3%");
+    const overdueBand = screen.getByTestId("maturity-band-Overdue");
+    expect(overdueBand).toHaveTextContent("200.00");
+    expect(overdueBand).toHaveTextContent("66.7%");
   });
 
   it("renders loading skeleton when loading", () => {

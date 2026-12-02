@@ -107,6 +107,7 @@ export function PoolMaturityDistributionChart({
           {distribution.map((band) => (
             <div
               key={band.band}
+              data-testid={`maturity-band-${band.band}`}
               className="bg-background border border-border/40 p-3 rounded"
             >
               <span className="text-[10px] font-mono text-muted-foreground uppercase block">
