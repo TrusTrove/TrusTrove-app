@@ -201,18 +201,9 @@ func getProtocolStats(ctx context.Context, q Querier) (*ProtocolStats, error) {
 }
 
 // The Insert*/Update* invoice writers and LogEvent below take a Querier so
-// callers can run them against the shared pool (Pool) for standalone
+// callers can run them against the shared pool (db.Pool) for standalone
 // statements, or against a pgx.Tx when several statements must commit or
-// roll back together (see WithTx and the listener's event handling).
-
-// EnsureDatabaseSchema creates any required indices such as idx_invoices_due_date to avoid full-table scans.
-func EnsureDatabaseSchema(ctx context.Context, q Querier) error {
-	_, err := q.Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_invoices_due_date ON invoices(due_date)`)
-	if err != nil {
-		return fmt.Errorf("queries: ensure database schema: %w", err)
-	}
-	return nil
-}
+// roll back together (see db.WithTx and the listener's event handling).
 
 func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error) {
 	query := `

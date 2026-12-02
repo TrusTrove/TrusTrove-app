@@ -24,6 +24,10 @@ const { actions, confirmation } = vi.hoisted(() => ({
   confirmation: { request: vi.fn() },
 }));
 
+vi.mock("@/components/shared/IndexedDataStatus", () => ({
+  IndexedDataStatus: () => null,
+}));
+
 vi.mock("@/store/wallet", () => ({
   useWalletStore: (selector: any) => (selector ? selector(wallet) : wallet),
 }));
