@@ -177,6 +177,16 @@ paths:
           required: false
           schema:
             type: string
+        - name: asset
+          in: query
+          required: false
+          description: >-
+            Exact funding asset contract ID (Soroban strkey, `C...`). Only
+            invoices funded in this asset are returned; `total` and
+            `totalPages` reflect the filtered set. A malformed ID returns 400.
+          schema:
+            type: string
+            pattern: "^C[A-Z2-7]{55}$"
         - $ref: "#/components/parameters/Limit"
         - name: page
           in: query
@@ -210,7 +220,7 @@ paths:
                   - $ref: "#/components/schemas/PaginatedInvoices"
                   - $ref: "#/components/schemas/CursorInvoices"
         "400":
-          description: Invalid page, limit, or cursor parameter
+          description: Invalid page, limit, cursor, or asset parameter
         "429":
           $ref: "#/components/responses/RateLimited"
     post:

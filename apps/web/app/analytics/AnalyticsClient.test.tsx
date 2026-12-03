@@ -13,7 +13,21 @@ vi.mock("@/components/shared/ErrorBoundary", () => ({
   ErrorBoundary: ({ children }: { children: unknown }) => children,
 }));
 vi.mock("@/components/shared/PoolPerformanceChart", () => ({
-  PoolPerformanceChart: () => null,
+  PoolPerformanceChart: () => (
+    <div data-testid="mock-pool-performance-chart">PoolPerformanceChart</div>
+  ),
+  PoolMaturityDistributionChart: () => (
+    <div data-testid="mock-pool-maturity-chart">
+      PoolMaturityDistributionChart
+    </div>
+  ),
+}));
+vi.mock("@/components/shared/BuyerConcentrationChart", () => ({
+  BuyerConcentrationChart: () => (
+    <div data-testid="mock-buyer-concentration-chart">
+      BuyerConcentrationChart
+    </div>
+  ),
 }));
 
 const stats: ProtocolStats = {
@@ -30,6 +44,18 @@ const stats: ProtocolStats = {
 describe("AnalyticsClient", () => {
   beforeEach(() => {
     useStatsMock.mockReset();
+  });
+
+  it("renders statistics and new analytics sections", () => {
+    useStatsMock.mockReturnValue({ stats, isLoading: false, error: null });
+    render(<AnalyticsClient />);
+    expect(
+      screen.getByTestId("mock-pool-performance-chart"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("mock-pool-maturity-chart")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("mock-buyer-concentration-chart"),
+    ).toBeInTheDocument();
   });
 
   it("renders all eight statistic labels and formatted values", () => {

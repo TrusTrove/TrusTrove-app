@@ -7,6 +7,7 @@ import (
 	"trusttrove/indexer/db"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stellar/go-stellar-sdk/strkey"
 )
 
 // GET /invoices/{id}
@@ -67,6 +68,12 @@ func (h *APIHandler) HandlePatchInvoiceStatus(w http.ResponseWriter, r *http.Req
 func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	issuer := r.URL.Query().Get("issuer")
+	asset := r.URL.Query().Get("asset")
+
+	if asset != "" && !isValidAssetContractID(asset) {
+		http.Error(w, "invalid asset parameter: must be a Stellar asset contract ID (C...)", http.StatusBadRequest)
+		return
+	}
 
 	// Parse pagination params
 	page := 1
@@ -102,13 +109,13 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid pagination: use either cursor or page, not both", http.StatusBadRequest)
 			return
 		}
-		h.getInvoicesByCursor(w, r, status, issuer, r.URL.Query().Get("cursor"), limit)
+		h.getInvoicesByCursor(w, r, status, issuer, asset, r.URL.Query().Get("cursor"), limit)
 		return
 	}
 
 	offset := (page - 1) * limit
 
-	invoices, total, err := db.GetInvoicesPage(r.Context(), status, issuer, limit, offset)
+	invoices, total, err := db.GetInvoicesPageFiltered(r.Context(), status, issuer, asset, limit, offset)
 	if err != nil {
 		// The raw DB error can disclose table/column names; log it and return
 		// a generic message (issue #921).
@@ -137,7 +144,15 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request, status, issuer, cursor string, limit int) {
+// isValidAssetContractID reports whether s is a well-formed Soroban contract
+// strkey (56 characters, "C" prefix, valid checksum), which is how funding
+// assets (SAC token contracts) are identified.
+func isValidAssetContractID(s string) bool {
+	_, err := strkey.Decode(strkey.VersionByteContract, s)
+	return err == nil
+}
+
+func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request, status, issuer, asset, cursor string, limit int) {
 	var after *db.InvoiceCursor
 	if cursor != "" {
 		c, err := db.DecodeInvoiceCursor(cursor)
@@ -148,7 +163,7 @@ func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request,
 		after = &c
 	}
 
-	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, after, limit)
+	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, asset, after, limit)
 	if err != nil {
 		internalError(w, r, "failed to retrieve invoices", err)
 		return

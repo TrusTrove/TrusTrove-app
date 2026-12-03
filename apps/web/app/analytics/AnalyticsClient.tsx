@@ -3,7 +3,11 @@
 import React from "react";
 import { PageLayout } from "@/components/shared/PageLayout";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
-import { PoolPerformanceChart } from "@/components/shared/PoolPerformanceChart";
+import {
+  PoolPerformanceChart,
+  PoolMaturityDistributionChart,
+} from "@/components/shared/PoolPerformanceChart";
+import { BuyerConcentrationChart } from "@/components/shared/BuyerConcentrationChart";
 import { SkeletonShimmer } from "@/components/shared/SkeletonLoader";
 import { useStats } from "@/hooks/useStats";
 
@@ -145,6 +149,14 @@ export default function AnalyticsClient() {
 
         <ErrorBoundary context="PoolPerformanceChart">
           <PoolPerformanceChart />
+        </ErrorBoundary>
+
+        <ErrorBoundary context="PoolMaturityDistributionChart">
+          <PoolMaturityDistributionChart />
+        </ErrorBoundary>
+
+        <ErrorBoundary context="BuyerConcentrationChart">
+          <BuyerConcentrationChart />
         </ErrorBoundary>
       </div>
     </PageLayout>
