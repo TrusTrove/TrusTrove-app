@@ -47,6 +47,7 @@ vi.mock("@stellar/freighter-api", () => ({
 }));
 
 beforeEach(() => {
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
   freighterApi.setNetwork.mockReset().mockResolvedValue(undefined);
   useWalletStore.setState({ network: null });
@@ -111,25 +112,54 @@ describe("WalletConnect", () => {
   });
 
   it.each([
-    ["testnet", "Testnet"],
-    ["mainnet", "Mainnet"],
-  ])("shows the %s badge without a switch button", async (network, badge) => {
-    useWalletStore.setState({ network });
+    [undefined, "testnet", "Testnet"],
+    ["mainnet", "public", "Mainnet"],
+    ["mainnet", "mainnet", "Mainnet"],
+  ])(
+    "on a %s build shows the %s badge without a switch button",
+    async (configured, network, badge) => {
+      if (configured) vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", configured);
+      useWalletStore.setState({ network });
+      vi.mocked(useWallet).mockReturnValue({
+        connected: true,
+        loading: false,
+        address: "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGBYZ",
+        error: null,
+        connectWallet: vi.fn(),
+        disconnectWallet: vi.fn(),
+      } as any);
+
+      render(<WalletConnect />);
+
+      expect(await screen.findByText(badge)).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Switch to/i }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("on a mainnet build offers to switch a testnet wallet to Mainnet", async () => {
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "mainnet");
+    useWalletStore.setState({ network: "testnet" });
+    const connectWallet = vi.fn().mockResolvedValue(undefined);
     vi.mocked(useWallet).mockReturnValue({
       connected: true,
       loading: false,
       address: "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGBYZ",
       error: null,
-      connectWallet: vi.fn(),
+      connectWallet,
       disconnectWallet: vi.fn(),
     } as any);
 
     render(<WalletConnect />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Mainnet/i }),
+    );
 
-    expect(await screen.findByText(badge)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Switch to Testnet/i }),
-    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(freighterApi.setNetwork).toHaveBeenCalledWith("PUBLIC"),
+    );
+    await waitFor(() => expect(connectWallet).toHaveBeenCalled());
   });
 
   it("switches to testnet, disables the button while switching, then reconnects", async () => {

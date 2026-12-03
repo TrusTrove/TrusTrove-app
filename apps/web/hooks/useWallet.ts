@@ -8,14 +8,15 @@ import {
 } from "@/lib/freighter";
 import { useBalances } from "./useBalances";
 import { createErrorHandler } from "@/lib/errors";
+import { getExpectedNetwork } from "@/lib/config";
 
 const { captureError } = createErrorHandler("useWallet");
-const REQUIRED_NETWORK = "testnet";
 
-const EXPECTED_NETWORK = "testnet";
 const WRONG_NETWORK_ERROR_CODE = "wrong_network";
-const WRONG_NETWORK_ERROR_MESSAGE =
-  "Your Freighter wallet is connected to the wrong network. Please switch Freighter to Stellar Testnet and try again.";
+
+function wrongNetworkMessage(): string {
+  return `Your Freighter wallet is connected to the wrong network. Please switch Freighter to Stellar ${getExpectedNetwork().label} and try again.`;
+}
 
 interface FreighterNetworkDetails {
   network?: string;
@@ -25,8 +26,8 @@ async function validateFreighterNetwork(): Promise<void> {
   const details = (await getNetworkDetails()) as FreighterNetworkDetails;
   const network = details.network?.trim().toLowerCase();
 
-  if (network !== EXPECTED_NETWORK) {
-    const error = new Error(WRONG_NETWORK_ERROR_MESSAGE) as Error & {
+  if (network !== getExpectedNetwork().walletNetwork) {
+    const error = new Error(wrongNetworkMessage()) as Error & {
       code: string;
     };
     error.code = WRONG_NETWORK_ERROR_CODE;
@@ -83,7 +84,7 @@ export function useWallet() {
    * Initiates a Freighter wallet connection.
    *
    * Sets `loading` to `true` during the attempt. On success, stores the wallet
-   * address and defaults the network to `'testnet'`. The connection is rejected
+   * address and the configured network (see `getExpectedNetwork`). The connection is rejected
    * if Freighter reports a different active network.
    */
   const connectingRef = useRef(false);
@@ -98,7 +99,7 @@ export function useWallet() {
     try {
       const addr = await connectFreighter();
       await validateFreighterNetwork();
-      connect(addr, EXPECTED_NETWORK);
+      connect(addr, getExpectedNetwork().walletNetwork);
     } catch (err: unknown) {
       const appError = captureError(err);
       setError(appError.message);
@@ -151,14 +152,14 @@ export function useWallet() {
         if (change.network && change.network !== state.network) {
           setNetwork(change.network);
 
-          if (change.network !== EXPECTED_NETWORK) {
-            setError(WRONG_NETWORK_ERROR_MESSAGE);
+          if (change.network !== getExpectedNetwork().walletNetwork) {
+            setError(wrongNetworkMessage());
             setErrorCode(WRONG_NETWORK_ERROR_CODE);
           } else {
             // Freighter is back on the expected network: clear the banner only
             // if it is the one this watcher raised.
             setError((current) =>
-              current === WRONG_NETWORK_ERROR_MESSAGE ? null : current,
+              current === wrongNetworkMessage() ? null : current,
             );
             setErrorCode((current) =>
               current === WRONG_NETWORK_ERROR_CODE ? null : current,
@@ -186,7 +187,8 @@ export function useWallet() {
     disconnect();
   };
 
-  const canSign = connected && !error && network === EXPECTED_NETWORK;
+  const canSign =
+    connected && !error && network === getExpectedNetwork().walletNetwork;
 
   return {
     address,

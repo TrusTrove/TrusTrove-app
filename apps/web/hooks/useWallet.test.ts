@@ -1,5 +1,5 @@
 import { renderHook, act } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useWallet } from "./useWallet";
 import { useWalletStore } from "@/store/wallet";
 import {
@@ -8,6 +8,7 @@ import {
   FreighterError,
 } from "@/lib/freighter";
 import { useBalances } from "./useBalances";
+import { getNetworkDetails } from "@stellar/freighter-api";
 
 vi.mock("@/lib/freighter", () => ({
   connectFreighter: vi.fn(),
@@ -489,5 +490,75 @@ describe("useWallet Freighter change watching (#873)", () => {
 
     expect(watcher.stop).toHaveBeenCalledTimes(1);
     expect(watchFreighterChanges).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useWallet expected network configuration (#955)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useWalletStore.getState().disconnect();
+    vi.mocked(watchFreighterChanges).mockImplementation(() => () => {});
+    vi.mocked(useBalances).mockReturnValue({
+      balances: [],
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    } as any);
+    vi.mocked(connectFreighter).mockResolvedValue("G12345");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.mocked(getNetworkDetails).mockResolvedValue({
+      network: "testnet",
+    } as any);
+  });
+
+  it("rejects a mainnet Freighter on the default testnet build", async () => {
+    vi.mocked(getNetworkDetails).mockResolvedValue({
+      network: "PUBLIC",
+    } as any);
+    const { result } = renderHook(() => useWallet());
+
+    await act(async () => {
+      await result.current.connectWallet();
+    });
+
+    expect(result.current.connected).toBe(false);
+    expect(result.current.errorCode).toBe("wrong_network");
+    expect(result.current.error).toMatch(/Stellar Testnet/);
+  });
+
+  it("connects a mainnet Freighter on a mainnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "mainnet");
+    vi.mocked(getNetworkDetails).mockResolvedValue({
+      network: "PUBLIC",
+    } as any);
+    const { result } = renderHook(() => useWallet());
+
+    await act(async () => {
+      await result.current.connectWallet();
+    });
+
+    expect(result.current.connected).toBe(true);
+    expect(result.current.network).toBe("public");
+    expect(result.current.error).toBeNull();
+    expect(result.current.canSign).toBe(true);
+  });
+
+  it("rejects a testnet Freighter on a mainnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "mainnet");
+    vi.mocked(getNetworkDetails).mockResolvedValue({
+      network: "TESTNET",
+    } as any);
+    const { result } = renderHook(() => useWallet());
+
+    await act(async () => {
+      await result.current.connectWallet();
+    });
+
+    expect(result.current.connected).toBe(false);
+    expect(result.current.errorCode).toBe("wrong_network");
+    expect(result.current.error).toMatch(/Stellar Mainnet/);
   });
 });
