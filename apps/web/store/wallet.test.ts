@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { useWalletStore } from "@/store/wallet";
+import { ROLES, isRole, useWalletStore } from "@/store/wallet";
 
 beforeEach(() => {
   localStorage.clear();
@@ -160,4 +160,29 @@ describe("wallet store", () => {
     expect(state.token).toBeNull();
     expect(state.role).toBe("buyer");
   });
+
+  it("ignores a persisted role outside the role union when rehydrating", async () => {
+    useWalletStore.setState({ role: "lp" });
+    localStorage.setItem(
+      "wallet-storage",
+      JSON.stringify({ state: { role: "admin" }, version: 0 }),
+    );
+
+    await useWalletStore.persist.rehydrate();
+
+    expect(useWalletStore.getState().role).toBe("lp");
+  });
+});
+
+describe("isRole", () => {
+  it.each(ROLES)("accepts %s", (role) => {
+    expect(isRole(role)).toBe(true);
+  });
+
+  it.each(["", "admin", "Issuer", null, undefined, 1, {}])(
+    "rejects %j",
+    (value) => {
+      expect(isRole(value)).toBe(false);
+    },
+  );
 });

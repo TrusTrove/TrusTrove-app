@@ -7,7 +7,7 @@ import { useTranslations } from "next-intl";
 import { WalletConnect } from "./WalletConnect";
 import { ThemeToggle } from "./ThemeToggle";
 import { SkeletonShimmer } from "./SkeletonLoader";
-import { useWalletStore } from "@/store/wallet";
+import { isRole, useWalletStore } from "@/store/wallet";
 import { useBalances } from "@/hooks/useBalances";
 import { useProfile } from "@/hooks/useProfile";
 import { useNotifications } from "@/hooks/useNotifications";
@@ -37,13 +37,6 @@ import { useOnboardingStore } from "@/store/onboarding";
 // en.json (nesting related keys, using ICU `{placeholders}` for interpolated
 // values), then replace each literal with `t("key")`. Non-display identifiers
 // such as route hrefs and role values stay in code.
-
-const ROLES = ["issuer", "buyer", "lp"] as const;
-type Role = (typeof ROLES)[number];
-
-function isRole(value: string): value is Role {
-  return (ROLES as readonly string[]).includes(value);
-}
 
 const NAV_ITEMS = [
   { key: "dashboard", href: "/dashboard", icon: LayoutDashboard },
