@@ -184,7 +184,6 @@ export interface IssuerConcentrationResult {
   activeCount: number;
 }
 
-
 /**
  * Hook that aggregates active funded invoices by issuer to compute issuer
  * concentration for LPs. Retains the top N issuers and groups the remaining
