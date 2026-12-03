@@ -450,3 +450,21 @@ func TestIsValidAssetContractID(t *testing.T) {
 		t.Error("expected empty string to be rejected")
 	}
 }
+
+// Cursor validation happens before any database access, so these exercise the
+// real HandleGetInvoices without a live DB.
+func TestHandleGetInvoices_InvalidCursorReturns400(t *testing.T) {
+	h := readonlyTestHandler(t)
+	for _, url := range []string{
+		"/invoices?cursor=!!not-a-cursor!!",
+		"/invoices?cursor=bm9jb2xvbg", // base64url("nocolon")
+		"/invoices?cursor=&page=2",
+	} {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		rr := httptest.NewRecorder()
+		h.HandleGetInvoices(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("%s: expected 400, got %d", url, rr.Code)
+		}
+	}
+}

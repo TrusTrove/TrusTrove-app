@@ -101,6 +101,18 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Cursor (keyset) pagination: opt in with ?cursor= (empty for the first
+	// page) and follow next_cursor. It is stable under inserts and never
+	// repeats rows that share a created_at, unlike page/offset (issue #1231).
+	if r.URL.Query().Has("cursor") {
+		if r.URL.Query().Has("page") {
+			http.Error(w, "invalid pagination: use either cursor or page, not both", http.StatusBadRequest)
+			return
+		}
+		h.getInvoicesByCursor(w, r, status, issuer, asset, r.URL.Query().Get("cursor"), limit)
+		return
+	}
+
 	offset := (page - 1) * limit
 
 	invoices, total, err := db.GetInvoicesPageFiltered(r.Context(), status, issuer, asset, limit, offset)
@@ -138,4 +150,32 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 func isValidAssetContractID(s string) bool {
 	_, err := strkey.Decode(strkey.VersionByteContract, s)
 	return err == nil
+}
+
+func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request, status, issuer, asset, cursor string, limit int) {
+	var after *db.InvoiceCursor
+	if cursor != "" {
+		c, err := db.DecodeInvoiceCursor(cursor)
+		if err != nil {
+			http.Error(w, "invalid cursor parameter: use a next_cursor value returned by this endpoint", http.StatusBadRequest)
+			return
+		}
+		after = &c
+	}
+
+	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, asset, after, limit)
+	if err != nil {
+		internalError(w, r, "failed to retrieve invoices", err)
+		return
+	}
+
+	var next *string
+	if nextCursor != "" {
+		next = &nextCursor
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"data":        invoices,
+		"limit":       limit,
+		"next_cursor": next,
+	})
 }

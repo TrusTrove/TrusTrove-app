@@ -191,19 +191,36 @@ paths:
         - name: page
           in: query
           required: false
+          description: Offset pagination page. Cannot be combined with `cursor`.
           schema:
             type: integer
             default: 1
             minimum: 1
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            Opaque keyset cursor. Send `cursor=` (empty) for the first page,
+            then pass the previous response's `next_cursor`. Results are
+            ordered by `created_at` descending then `id` descending, so rows
+            sharing a timestamp are never repeated or skipped. When present the
+            response is a `CursorInvoices` envelope. A malformed cursor, or
+            combining it with `page`, returns 400.
+          schema:
+            type: string
       responses:
         "200":
-          description: Invoice list
+          description: >-
+            Invoice list: `PaginatedInvoices` for page/offset requests,
+            `CursorInvoices` when `cursor` is supplied.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PaginatedInvoices"
+                oneOf:
+                  - $ref: "#/components/schemas/PaginatedInvoices"
+                  - $ref: "#/components/schemas/CursorInvoices"
         "400":
-          description: Invalid page, limit, or asset parameter
+          description: Invalid page, limit, cursor, or asset parameter
         "429":
           $ref: "#/components/responses/RateLimited"
     post:
@@ -831,6 +848,21 @@ components:
         totalPages:
           type: integer
       required: [data, total, page, limit, totalPages]
+
+    CursorInvoices:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Invoice"
+        limit:
+          type: integer
+        next_cursor:
+          type: string
+          nullable: true
+          description: Cursor for the next page; null on the last page.
+      required: [data, limit, next_cursor]
 
     EventLog:
       type: object
