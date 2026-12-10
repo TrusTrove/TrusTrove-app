@@ -14,6 +14,11 @@ import { useInvoiceDetailActions } from "@/hooks/useInvoiceDetailActions";
 import { useWalletStore } from "@/store/wallet";
 import { InvoiceStatus } from "@/components/invoice/InvoiceStatus";
 import { InvoiceStatusTimeline } from "@/components/invoice/InvoiceStatusTimeline";
+import { InvoiceSettlementComparison } from "@/components/invoice/InvoiceSettlementComparison";
+import {
+  formatExactSettlementAmount,
+  useInvoiceSettlement,
+} from "@/hooks/useInvoiceSettlement";
 import { Button } from "@/components/ui/button";
 import { TransactionPending } from "@/components/shared/TransactionPending";
 import {
@@ -72,6 +77,7 @@ export default function InvoiceDetailClient({
   const { invoice, isLoading, refetch } = useInvoice(invoiceId, {
     initialData: seedInvoice,
   }) as { invoice: any; isLoading: boolean; refetch: () => Promise<unknown> };
+  const settlement = useInvoiceSettlement(invoice);
   const {
     submitting,
     error,
@@ -318,7 +324,7 @@ export default function InvoiceDetailClient({
               Face Value Obligations
             </span>
             <span className="text-lg font-bold text-foreground block mt-0.5 truncate">
-              {formatAmount(invoice.faceValue)}
+              {formatAmount(invoice.faceValue, invoice.asset)}
             </span>
           </div>
         </div>
@@ -330,6 +336,8 @@ export default function InvoiceDetailClient({
           </h2>
           <InvoiceStatusTimeline invoice={invoice} />
         </div>
+
+        <InvoiceSettlementComparison invoice={invoice} />
 
         {/* Document Hashes & Evidence */}
         <div className="bg-card border border-border rounded-lg p-5 space-y-4">
@@ -612,10 +620,16 @@ export default function InvoiceDetailClient({
                     Net Discount Fee:
                   </span>
                   <span className="text-foreground font-bold">
-                    {formatAmount(
-                      BigInt(invoice.faceValue) - BigInt(invoice.fundedAmount),
-                      invoice.asset,
-                    )}
+                    {settlement?.isValid
+                      ? settlement.actualDiscount !== null
+                        ? formatExactSettlementAmount(
+                            settlement.actualDiscount,
+                            invoice.asset,
+                          )
+                        : settlement.expectedDiscount !== null
+                          ? `${formatExactSettlementAmount(settlement.expectedDiscount, invoice.asset)} (Expected)`
+                          : "Pending"
+                      : "—"}
                   </span>
                 </div>
               </div>

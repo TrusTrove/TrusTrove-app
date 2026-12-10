@@ -232,6 +232,7 @@ describe("InvoiceDetailClient", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     for (const name of [
       /Soroban Transaction Progress/i,
+      /Expected vs\. Actual Settlement/i,
       /Obligation Parties/i,
       /Escrow Security Vault/i,
       /Maturity Parameters/i,
@@ -754,5 +755,83 @@ describe("InvoiceDetailClient", () => {
   it("hides the invoice muting control when no wallet is connected", () => {
     render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
     expect(screen.queryByText(/Notification Muting/i)).not.toBeInTheDocument();
+  });
+
+  it("renders expected vs. actual settlement for a repaid invoice in read-only mode without exposing actions", () => {
+    vi.mocked(useInvoice).mockReturnValue({
+      invoice: makeInvoice({
+        status: "Repaid",
+        faceValue: 10_000_000_000n,
+        discountBps: 200,
+        fundedAmount: 9_800_000_000n,
+        repaidAt: nowSecs - 60,
+      }),
+      isLoading: false,
+      error: null,
+      refetch: mockRefetch,
+    } as any);
+
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+
+    // Disconnected viewer sees read-only settlement comparison but no mutation actions.
+    expect(screen.queryByText(/Available Action/i)).not.toBeInTheDocument();
+    const settlementRegion = screen
+      .getByRole("heading", {
+        name: /Expected vs\. Actual Settlement/i,
+        level: 2,
+      })
+      .closest("section")!;
+    expect(
+      within(settlementRegion).getByText(/Discount \(2\.00%\)/i),
+    ).toBeInTheDocument();
+    expect(
+      within(settlementRegion).getByText(/Advance \(Proceeds\)/i),
+    ).toBeInTheDocument();
+    expect(within(settlementRegion).getAllByText("980.00 USDC")).toHaveLength(
+      2,
+    );
+    expect(within(settlementRegion).getAllByText("20.00 USDC")).toHaveLength(2);
+    expect(
+      within(settlementRegion).getAllByText("1,000.00 USDC").length,
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      within(settlementRegion).getByText(/No refund required/i),
+    ).toBeInTheDocument();
+  });
+
+  it("labels pending settlement values for an active unfunded fixture and surfaces invalid financial terms safely", () => {
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+    const settlementRegion = screen
+      .getByRole("heading", {
+        name: /Expected vs\. Actual Settlement/i,
+        level: 2,
+      })
+      .closest("section")!;
+    expect(within(settlementRegion).getByText("5.00 USDC")).toBeInTheDocument();
+    expect(
+      within(settlementRegion).getByText("95.00 USDC"),
+    ).toBeInTheDocument();
+    for (const rowLabel of [
+      /Discount \(5\.00%\)/i,
+      /Advance \(Proceeds\)/i,
+      /^Repayment$/i,
+      /^Refund$/i,
+    ]) {
+      const row = within(settlementRegion).getByText(rowLabel).closest("tr")!;
+      expect(within(row).getAllByText("Pending").length).toBeGreaterThanOrEqual(
+        1,
+      );
+    }
+
+    vi.mocked(useInvoice).mockReturnValue({
+      invoice: makeInvoice({ faceValue: 0n }),
+      isLoading: false,
+      error: null,
+      refetch: mockRefetch,
+    } as any);
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Unable to compute settlement comparison/i,
+    );
   });
 });
