@@ -6,6 +6,31 @@ import { useTranslations } from "next-intl";
 import { NotificationEvent } from "@/types/notifications";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 
+export type NotificationFilter = "all" | "invoice" | "funding" | "delivery";
+
+// Notification types (see types/notifications.ts) grouped into the activity
+// categories offered by the filter. Unknown types only appear under "All".
+const CATEGORY_TYPES: Record<Exclude<NotificationFilter, "all">, string[]> = {
+  invoice: ["Invoice Created", "Invoice Listed"],
+  funding: ["Invoice Funded", "Invoice Repaid", "Invoice Defaulted"],
+  delivery: ["Invoice Shipped", "Delivery Confirmed"],
+};
+
+const FILTER_TABS: ReadonlyArray<readonly [NotificationFilter, string]> = [
+  ["all", "All"],
+  ["invoice", "Invoices"],
+  ["funding", "Funding"],
+  ["delivery", "Delivery"],
+];
+
+export function matchesActivityFilter(
+  notif: NotificationEvent,
+  filter: NotificationFilter,
+): boolean {
+  if (filter === "all") return true;
+  return CATEGORY_TYPES[filter].includes(notif.type);
+}
+
 export function NotificationBell({
   notifications = [],
   onOpen,
@@ -16,12 +41,19 @@ export function NotificationBell({
   align?: "left" | "right";
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [snapshotUnreadCount, setSnapshotUnreadCount] = useState<number | null>(
+    null,
+  );
+  const [filter, setFilter] = useState<NotificationFilter>("all");
   const dropdownRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   const t = useTranslations("NotificationBell");
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const filteredNotifications = notifications.filter((n) =>
+    matchesActivityFilter(n, filter),
+  );
 
   const handleClose = () => setIsOpen(false);
 
@@ -49,10 +81,16 @@ export function NotificationBell({
   }, [isOpen]);
 
   const toggleOpen = () => {
-    if (!isOpen && onOpen) {
-      onOpen();
+    if (!isOpen) {
+      setSnapshotUnreadCount(unreadCount);
+      if (onOpen) {
+        onOpen();
+      }
+      setIsOpen(true);
+    } else {
+      setIsOpen(false);
+      setSnapshotUnreadCount(null);
     }
-    setIsOpen(!isOpen);
   };
 
   return (
@@ -94,20 +132,57 @@ export function NotificationBell({
               <span className="text-xs font-bold font-mono text-foreground uppercase tracking-wider">
                 Notifications
               </span>
-              {unreadCount > 0 && (
+              {(snapshotUnreadCount !== null
+                ? snapshotUnreadCount
+                : unreadCount) > 0 && (
                 <span className="text-[10px] font-bold font-mono text-primary bg-primary/10 px-1.5 py-0.5 rounded">
-                  {unreadCount} new
+                  {snapshotUnreadCount !== null
+                    ? snapshotUnreadCount
+                    : unreadCount}{" "}
+                  new
                 </span>
               )}
             </div>
+
+            {notifications.length > 0 && (
+              <div
+                className="flex items-center gap-1 px-1 pb-2 mb-1 border-b border-border/30"
+                role="tablist"
+                aria-label="Filter notifications by activity"
+              >
+                {FILTER_TABS.map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === key}
+                    onClick={() => setFilter(key)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                      filter === key
+                        ? "bg-primary/15 text-primary font-bold"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {`${label} (${
+                      notifications.filter((n) => matchesActivityFilter(n, key))
+                        .length
+                    })`}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {notifications.length === 0 ? (
               <div className="px-4 py-8 text-center text-foreground/70 text-xs font-mono">
                 No notifications yet
               </div>
+            ) : filteredNotifications.length === 0 ? (
+              <div className="px-4 py-6 text-center text-foreground/70 text-xs font-mono">
+                No matching activity
+              </div>
             ) : (
               <ul className="flex flex-col gap-1">
-                {notifications.map((notif) => (
+                {filteredNotifications.map((notif) => (
                   <li
                     key={notif.id}
                     className={`p-3 rounded-lg border text-left transition-colors ${

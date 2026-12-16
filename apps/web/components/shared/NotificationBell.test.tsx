@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -66,6 +67,48 @@ describe("NotificationBell", () => {
     fireEvent.click(button);
 
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters notifications by activity category without changing read status", () => {
+    const notifs = [
+      makeNotif("1", false, {
+        type: "Invoice Funded",
+        message: "INV#1 funded",
+      }),
+      makeNotif("2", true, {
+        type: "Delivery Confirmed",
+        message: "INV#2 confirmed",
+      }),
+    ];
+    renderBell(notifs);
+
+    fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
+    expect(screen.getByText("INV#1 funded")).toBeDefined();
+    expect(screen.getByText("INV#2 confirmed")).toBeDefined();
+    expect(screen.getByRole("tab", { name: "All (2)" })).toBeDefined();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Delivery (1)" }));
+    expect(screen.queryByText("INV#1 funded")).toBeNull();
+    expect(screen.getByText("INV#2 confirmed")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Funding (1)" }));
+    expect(screen.getByText("INV#1 funded")).toBeDefined();
+    expect(screen.queryByText("INV#2 confirmed")).toBeNull();
+
+    // Filtering is view-only: the unread count is unchanged.
+    expect(
+      screen.getByRole("button", { name: "Notifications, 1 unread" }),
+    ).toBeDefined();
+    expect(notifs[0].read).toBe(false);
+  });
+
+  it("shows an empty state for a category with no activity", () => {
+    renderBell([makeNotif("1", false, { type: "Invoice Funded" })]);
+
+    fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
+    fireEvent.click(screen.getByRole("tab", { name: "Delivery (0)" }));
+
+    expect(screen.getByText("No matching activity")).toBeDefined();
   });
 
   it("exposes unread count in the button aria-label for 0, 1, and multiple unread items", () => {
@@ -162,5 +205,42 @@ describe("NotificationBell", () => {
     expect(panel?.className).toContain("w-[min(20rem,calc(100vw-2rem))]");
     expect(panel?.className).not.toContain("md:right-auto");
     expect(panel?.className).not.toContain("md:left-auto");
+  });
+
+  it("keeps the 'N new' badge when opening marks everything read (#1176)", () => {
+    // Mirrors the app wiring: onOpen is markAllAsRead, which flips every
+    // notification to read in the same click that opens the dropdown.
+    function Harness() {
+      const [notifs, setNotifs] = useState([
+        makeNotif("1", false),
+        makeNotif("2", false),
+        makeNotif("3", true),
+      ]);
+      return (
+        <NextIntlClientProvider locale="en" messages={messages}>
+          <NotificationBell
+            notifications={notifs}
+            onOpen={() =>
+              setNotifs((prev) => prev.map((n) => ({ ...n, read: true })))
+            }
+          />
+        </NextIntlClientProvider>
+      );
+    }
+    render(<Harness />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Notifications, 2 unread" }),
+    );
+
+    // The badge shows the count captured on open, while the bell itself
+    // reflects that everything is now read.
+    expect(screen.getByText("2 new")).toBeDefined();
+    const bellButton = screen.getByRole("button", { name: "Notifications" });
+
+    // Closing and reopening with nothing unread shows no badge.
+    fireEvent.click(bellButton);
+    fireEvent.click(bellButton);
+    expect(screen.queryByText(/\d+ new/)).toBeNull();
   });
 });
