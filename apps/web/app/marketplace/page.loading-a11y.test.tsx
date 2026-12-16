@@ -32,6 +32,7 @@ vi.mock("@/hooks/useInvoices", () => ({
     total: 0,
     totalPages: 0,
   })),
+  useAllInvoices: vi.fn(() => ({ invoices: [], isLoading: true })),
 }));
 
 vi.mock("@/hooks/usePool", () => ({

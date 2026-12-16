@@ -243,6 +243,45 @@ describe("InvoiceDetailClient", () => {
     }
   });
 
+  it("renders document fingerprints when available and handles empty state safely", () => {
+    const invoiceWithDocs = makeInvoice({
+      documentHashes: [
+        {
+          name: "Commercial_Invoice.pdf",
+          hash: "abc123hash",
+          algorithm: "SHA-256",
+        },
+      ],
+    } as any);
+
+    vi.mocked(useInvoice).mockReturnValue({
+      invoice: invoiceWithDocs,
+      isLoading: false,
+      error: null,
+      refetch: mockRefetch,
+    } as any);
+
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+
+    expect(screen.getByText("Commercial_Invoice.pdf")).toBeInTheDocument();
+    expect(screen.getByText("abc123hash")).toBeInTheDocument();
+    expect(screen.getByText("SHA-256")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Copy Commercial_Invoice.pdf hash/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders empty document fingerprint message gracefully when missing", () => {
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+
+    expect(
+      screen.getByText(/No Recorded Document Hashes/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Copy.*hash/i }),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders the full invoice detail view for a funded invoice", () => {
     render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
 
@@ -412,6 +451,55 @@ describe("InvoiceDetailClient", () => {
 
     fireEvent.click(screen.getByLabelText("Copy invoice ID"));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(INVOICE_ID));
+  });
+
+  it("exposes a copyable buyer payment reference and makes it copyable", async () => {
+    const writeText = vi
+      .mocked(navigator.clipboard.writeText)
+      .mockResolvedValue(undefined);
+
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+
+    const refButton = screen.getByRole("button", {
+      name: "Copy buyer payment reference",
+    });
+    expect(refButton).toHaveTextContent("COPY");
+    expect(
+      screen.getByText(
+        /Off-chain fiat or wire transfers do not automatically settle/i,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(refButton);
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        `TT-PAY-${INVOICE_ID.slice(0, 16).toUpperCase()}`,
+      ),
+    );
+    await waitFor(() => expect(refButton).toHaveTextContent("COPIED"));
+  });
+
+  it("handles boundary conditions for empty or truncated invoice IDs in buyer payment references", async () => {
+    const writeText = vi
+      .mocked(navigator.clipboard.writeText)
+      .mockResolvedValue(undefined);
+
+    vi.mocked(useInvoice).mockReturnValue({
+      invoice: makeInvoice({ id: "short" }),
+      isLoading: false,
+      error: null,
+      refetch: mockRefetch,
+    } as any);
+
+    render(<InvoiceDetailClient invoiceId="short" />);
+
+    const refButton = screen.getByRole("button", {
+      name: "Copy buyer payment reference",
+    });
+    expect(screen.getByText(/TT-PAY-SHORT/i)).toBeInTheDocument();
+
+    fireEvent.click(refButton);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("TT-PAY-SHORT"));
   });
 
   it("gives the issuer and buyer copy buttons distinct accessible names", () => {
@@ -622,5 +710,49 @@ describe("InvoiceDetailClient", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("PDF failed"),
     );
     expect(screen.getByRole("button", { name: /Download PDF/i })).toBeEnabled();
+  });
+
+  it("allows a connected user to mute and unmute an invoice locally", async () => {
+    vi.mocked(useWalletStore).mockImplementation(((selector: any) => {
+      const state = {
+        address: ISSUER,
+        connected: true,
+        network: "testnet",
+        token: null,
+        role: "issuer",
+      };
+      return selector ? selector(state) : state;
+    }) as any);
+
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+
+    expect(screen.getByText(/Notification Muting/i)).toBeInTheDocument();
+    const muteButton = screen.getByRole("button", {
+      name: /Mute Invoice Notifications/i,
+    });
+    expect(muteButton).toBeInTheDocument();
+
+    fireEvent.click(muteButton);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Unmute Invoice Notifications/i }),
+      ).toBeInTheDocument(),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Unmute Invoice Notifications/i }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Mute Invoice Notifications/i }),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("hides the invoice muting control when no wallet is connected", () => {
+    render(<InvoiceDetailClient invoiceId={INVOICE_ID} />);
+    expect(screen.queryByText(/Notification Muting/i)).not.toBeInTheDocument();
   });
 });

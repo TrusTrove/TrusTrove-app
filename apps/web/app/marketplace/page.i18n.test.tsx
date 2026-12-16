@@ -48,6 +48,10 @@ vi.mock("@/hooks/useInvoices", () => ({
     total: state.invoices.length,
     totalPages: 1,
   }),
+  useAllInvoices: () => ({
+    invoices: state.invoices,
+    isLoading: state.isLoading,
+  }),
 }));
 vi.mock("@/hooks/usePool", () => ({
   usePool: () => ({

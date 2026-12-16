@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { truncateAddress } from "@/lib/format";
 import { getErrorMessage } from "@/lib/errors";
+import { getExpectedNetwork } from "@/lib/config";
 
 interface FreighterNetworkApi {
   setNetwork?: (network: string) => Promise<unknown>;
@@ -30,6 +31,8 @@ export function WalletConnect() {
     loading,
     error: walletError,
     errorCode,
+    balancesError,
+    balancesIsOffline,
   } = useWallet();
 
   const network = useWalletStore((s) => s.network);
@@ -59,7 +62,9 @@ export function WalletConnect() {
     }
   };
 
-  const handleSwitchToTestnet = async () => {
+  const expectedNetwork = getExpectedNetwork();
+
+  const handleSwitchNetwork = async () => {
     setSwitchingNetwork(true);
     setNetworkSwitchError(null);
 
@@ -73,7 +78,9 @@ export function WalletConnect() {
         );
       }
 
-      const response = await freighter.setNetwork("TESTNET");
+      const response = await freighter.setNetwork(
+        expectedNetwork.freighterNetwork,
+      );
       if (
         response &&
         typeof response === "object" &&
@@ -90,6 +97,22 @@ export function WalletConnect() {
       setSwitchingNetwork(false);
     }
   };
+
+  const onExpectedNetwork =
+    network === expectedNetwork.walletNetwork ||
+    network === expectedNetwork.name;
+  const badgeTone =
+    expectedNetwork.name === "mainnet"
+      ? {
+          badge:
+            "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400",
+          dot: "bg-emerald-500",
+        }
+      : {
+          badge:
+            "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400",
+          dot: "bg-amber-500",
+        };
 
   // If Freighter is not installed
   if (installed === false) {
@@ -115,28 +138,29 @@ export function WalletConnect() {
       {connected && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
-            {network === "testnet" ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 font-mono">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                Testnet
-              </span>
-            ) : network === "mainnet" ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 font-mono">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Mainnet
+            {onExpectedNetwork ? (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border font-mono ${badgeTone.badge}`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full animate-pulse ${badgeTone.dot}`}
+                />
+                {expectedNetwork.label}
               </span>
             ) : (
               <Button
                 variant="outline"
                 size="sm"
                 className="text-xs border-amber-500/30 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 rounded-md font-mono"
-                onClick={handleSwitchToTestnet}
+                onClick={handleSwitchNetwork}
                 disabled={switchingNetwork}
               >
                 {switchingNetwork && (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                 )}
-                {switchingNetwork ? "SWITCHING..." : "Switch to Testnet"}
+                {switchingNetwork
+                  ? "SWITCHING..."
+                  : `Switch to ${expectedNetwork.label}`}
               </Button>
             )}
           </div>
@@ -146,8 +170,8 @@ export function WalletConnect() {
               <span className="flex items-start gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                 <span>
-                  Open Freighter, switch its network to Testnet, then reconnect
-                  your wallet.
+                  Open Freighter, switch its network to {expectedNetwork.label},
+                  then reconnect your wallet.
                 </span>
               </span>
               {networkSwitchError && (
@@ -218,6 +242,20 @@ export function WalletConnect() {
           </Button>
         )}
       </div>
+
+      {connected && balancesError && (
+        <div
+          role="alert"
+          className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-md px-2.5 py-1"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate max-w-xs">
+            {balancesIsOffline
+              ? "You appear to be offline. Check connection."
+              : balancesError}
+          </span>
+        </div>
+      )}
 
       {walletError && errorCode === "user_rejected" && (
         <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-md px-2.5 py-1">

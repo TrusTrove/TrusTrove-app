@@ -14,12 +14,13 @@ import { InvoiceTable } from "@/components/invoice/InvoiceTable";
 import { InvoiceCard } from "@/components/invoice/InvoiceCard";
 import { InvoiceCompareModal } from "@/components/invoice/InvoiceCompareModal";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
-import { useInvoiceList } from "@/hooks/useInvoices";
+import { useAllInvoices, useInvoiceList } from "@/hooks/useInvoices";
 import { usePool } from "@/hooks/usePool";
 import { useWalletStore } from "@/store/wallet";
 import { useProfile } from "@/hooks/useProfile";
 import { Invoice } from "@/types";
 import { formatAmount, fundedValueStroops } from "@/lib/assets";
+import { FundingCapacityBadge } from "@/components/invoice/FundingCapacityBadge";
 import { ShieldAlert, RotateCcw, Save, Trash2, Menu } from "lucide-react";
 
 const MARKETPLACE_FILTERS_KEY = "trusttrove:marketplace:filters";
@@ -88,7 +89,22 @@ function readPresetsFromStorage(address?: string): FilterPreset[] {
     const stored = window.localStorage.getItem(key);
     if (!stored) return [];
     const parsed = JSON.parse(stored);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // Malformed saved data (missing fields, wrong types, or a hand-edited
+    // blob) must never crash the table: drop anything that does not look like
+    // a valid preset and keep the rest.
+    return parsed.filter(
+      (entry): entry is FilterPreset =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof entry.name === "string" &&
+        typeof entry.filters === "object" &&
+        entry.filters !== null &&
+        typeof entry.filters.statusFilter === "string" &&
+        typeof entry.filters.minAmount === "string" &&
+        typeof entry.filters.maxAmount === "string" &&
+        typeof entry.filters.maxDiscount === "string",
+    );
   } catch {
     return [];
   }
@@ -149,10 +165,29 @@ export default function Marketplace() {
     writeFiltersToStorage({ statusFilter, minAmount, maxAmount, maxDiscount });
   }, [statusFilter, minAmount, maxAmount, maxDiscount]);
 
-  const { invoices, isLoading, total, totalPages } = useInvoiceList({
-    status: statusFilter === "ALL" ? undefined : statusFilter,
+  // Amount and discount filters are not supported by the indexer API, so when
+  // any is active the full (status-filtered) invoice set is fetched and
+  // filtered here. Pagination, totals and the heading count are then all
+  // derived from the filtered set, so they always agree (issue #756).
+  const minStroops = useMemo(() => parseFilterStroops(minAmount), [minAmount]);
+  const maxStroops = useMemo(() => parseFilterStroops(maxAmount), [maxAmount]);
+  const maxDiscountBps = useMemo(() => {
+    const parsed = parseInt(maxDiscount, 10);
+    return Number.isNaN(parsed) ? null : parsed;
+  }, [maxDiscount]);
+  const hasValueFilters =
+    minStroops !== null || maxStroops !== null || maxDiscountBps !== null;
+  const statusParam = statusFilter === "ALL" ? undefined : statusFilter;
+
+  const pagedList = useInvoiceList({
+    status: statusParam,
     page: invoicePage,
     limit: invoiceLimit,
+    enabled: !hasValueFilters,
+  });
+  const fullList = useAllInvoices({
+    status: statusParam,
+    enabled: hasValueFilters,
   });
 
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
@@ -185,35 +220,53 @@ export default function Marketplace() {
     setSelectedInvoice(null);
   }, [statusFilter, minAmount, maxAmount, maxDiscount]);
 
-  // Filter and Sort Invoices
-  const filteredAndSortedInvoices = useMemo(() => {
-    let result = [...invoices];
+  const { filteredAndSortedInvoices, total, totalPages, isLoading } =
+    useMemo(() => {
+      const byFaceValueDesc = (a: Invoice, b: Invoice) => {
+        if (b.faceValue > a.faceValue) return 1;
+        if (b.faceValue < a.faceValue) return -1;
+        return 0;
+      };
 
-    // Filter by Min Amount
-    const minStroops = parseFilterStroops(minAmount);
-    if (minStroops !== null) {
-      result = result.filter((inv) => inv.faceValue >= minStroops);
-    }
+      if (!hasValueFilters) {
+        return {
+          filteredAndSortedInvoices: [...pagedList.invoices].sort(
+            byFaceValueDesc,
+          ),
+          total: pagedList.total,
+          totalPages: pagedList.totalPages,
+          isLoading: pagedList.isLoading,
+        };
+      }
 
-    // Filter by Max Amount
-    const maxStroops = parseFilterStroops(maxAmount);
-    if (maxStroops !== null) {
-      result = result.filter((inv) => inv.faceValue <= maxStroops);
-    }
-
-    // Filter by Max Discount Rate (bps)
-    const discBps = parseInt(maxDiscount, 10);
-    if (!isNaN(discBps)) {
-      result = result.filter((inv) => inv.discountBps <= discBps);
-    }
-
-    // Sort by Face Value Descending by default
-    return result.sort((a, b) => {
-      if (b.faceValue > a.faceValue) return 1;
-      if (b.faceValue < a.faceValue) return -1;
-      return 0;
-    });
-  }, [invoices, minAmount, maxAmount, maxDiscount]);
+      const matching = fullList.invoices
+        .filter((inv) => minStroops === null || inv.faceValue >= minStroops)
+        .filter((inv) => maxStroops === null || inv.faceValue <= maxStroops)
+        .filter(
+          (inv) => maxDiscountBps === null || inv.discountBps <= maxDiscountBps,
+        )
+        .sort(byFaceValueDesc);
+      const start = (invoicePage - 1) * invoiceLimit;
+      return {
+        filteredAndSortedInvoices: matching.slice(start, start + invoiceLimit),
+        total: matching.length,
+        totalPages: Math.max(1, Math.ceil(matching.length / invoiceLimit)),
+        isLoading: fullList.isLoading,
+      };
+    }, [
+      hasValueFilters,
+      pagedList.invoices,
+      pagedList.total,
+      pagedList.totalPages,
+      pagedList.isLoading,
+      fullList.invoices,
+      fullList.isLoading,
+      minStroops,
+      maxStroops,
+      maxDiscountBps,
+      invoicePage,
+      invoiceLimit,
+    ]);
 
   const handlePageChange = (page: number) => {
     setInvoicePage(page);
@@ -632,7 +685,7 @@ export default function Marketplace() {
                 aria-atomic="true"
               >
                 {t("invoices.title", {
-                  count: filteredAndSortedInvoices.length,
+                  count: total,
                 })}
               </h2>
               {isLoading && (
@@ -758,6 +811,16 @@ export default function Marketplace() {
                       {t("console.clear")}
                     </button>
                   </div>
+
+                  {selectedInvoice.status === "Listed" && (
+                    <FundingCapacityBadge
+                      requiredAmount={fundedValueStroops(
+                        selectedInvoice.faceValue,
+                        selectedInvoice.discountBps,
+                      )}
+                      poolStats={stats}
+                    />
+                  )}
 
                   {/* LP Action: Fund from Pool Preview */}
                   {selectedInvoice.status === "Listed" &&

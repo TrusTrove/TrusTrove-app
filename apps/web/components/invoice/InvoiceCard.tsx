@@ -2,6 +2,7 @@
 
 import React, { useId, useState } from "react";
 import { Invoice } from "@/types";
+import { AmountTooltip } from "@/components/AmountTooltip";
 import { InvoiceStatus } from "./InvoiceStatus";
 import { VerificationBadge } from "./VerificationBadge";
 import type { VerificationState } from "./VerificationBadge";
@@ -20,7 +21,6 @@ import {
   CheckSquare,
   Clock,
 } from "lucide-react";
-import { formatAmount } from "@/lib/assets";
 import { truncateAddress } from "@/lib/format";
 import { MAX_DISCOUNT_BPS, validateDiscountBps } from "@/lib/validation";
 import { useConfirmDialogStore } from "@/store/confirmDialog";
@@ -39,7 +39,7 @@ export const InvoiceCard = React.memo(function InvoiceCard({
   isSelected,
 }: InvoiceCardProps) {
   const address = useWalletStore((s) => s.address);
-  const { isVerified } = useProfile();
+  const { isVerified, isVerifiedError } = useProfile();
   const {
     listInvoice,
     fundInvoice,
@@ -166,7 +166,11 @@ export const InvoiceCard = React.memo(function InvoiceCard({
             Face Value
           </span>
           <span className="text-lg font-bold font-mono text-foreground">
-            {formatAmount(invoice.faceValue, invoice.asset)}
+            <AmountTooltip
+              amount={invoice.faceValue}
+              asset={invoice.asset}
+              className="cursor-help"
+            />
           </span>
         </div>
         <div>
@@ -242,7 +246,11 @@ export const InvoiceCard = React.memo(function InvoiceCard({
           <div className="flex justify-between">
             <span className="text-muted-foreground">Funded liquidity:</span>
             <span className="font-bold text-sky-700 dark:text-sky-400">
-              {formatAmount(invoice.fundedAmount, invoice.asset)}
+              <AmountTooltip
+                amount={invoice.fundedAmount}
+                asset={invoice.asset}
+                className="cursor-help"
+              />
             </span>
           </div>
           {invoice.fundedAt && (
@@ -270,13 +278,20 @@ export const InvoiceCard = React.memo(function InvoiceCard({
 
       {showActions && (
         <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
-          {!isVerified && (
-            <div className="p-2 border border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-500 text-[9px] font-mono rounded flex items-start gap-1.5 mb-2 leading-normal">
+          {isVerifiedError ? (
+            <div className="p-2 border border-rose-500/20 bg-rose-500/5 text-rose-700 dark:text-rose-400 text-[9px] font-mono rounded flex items-start gap-1.5 mb-2 leading-normal">
               <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>
-                Verification required to execute smart contract operations.
-              </span>
+              <span>Couldn&apos;t verify status, try again.</span>
             </div>
+          ) : (
+            !isVerified && (
+              <div className="p-2 border border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-500 text-[9px] font-mono rounded flex items-start gap-1.5 mb-2 leading-normal">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Verification required to execute smart contract operations.
+                </span>
+              </div>
+            )
           )}
 
           {invoice.status === "Created" &&
@@ -350,10 +365,15 @@ export const InvoiceCard = React.memo(function InvoiceCard({
               }`}
               onClick={() => {
                 if (!isVerified) return;
-                handleAction(
-                  () => fundInvoice({ invoiceId: invoice.id }),
-                  "Failed to fund invoice",
-                );
+                requestConfirmation({
+                  label: "Fund Invoice",
+                  invoiceId: invoice.id,
+                  fn: () =>
+                    handleAction(
+                      () => fundInvoice({ invoiceId: invoice.id }),
+                      "Failed to fund invoice",
+                    ),
+                });
               }}
               disabled={loading || !isVerified}
             >
@@ -371,10 +391,15 @@ export const InvoiceCard = React.memo(function InvoiceCard({
               }`}
               onClick={() => {
                 if (!isVerified) return;
-                handleAction(
-                  () => shipInvoice({ invoiceId: invoice.id }),
-                  "Failed to mark as shipped",
-                );
+                requestConfirmation({
+                  label: "Mark Goods Shipped",
+                  invoiceId: invoice.id,
+                  fn: () =>
+                    handleAction(
+                      () => shipInvoice({ invoiceId: invoice.id }),
+                      "Failed to mark as shipped",
+                    ),
+                });
               }}
               disabled={loading || !isVerified}
             >
