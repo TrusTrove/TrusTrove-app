@@ -75,3 +75,43 @@ describe("config helpers", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("getExpectedNetwork", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("defaults to testnet when NEXT_PUBLIC_STELLAR_NETWORK is unset", async () => {
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "");
+    const { getExpectedNetwork } = await import("./config");
+
+    expect(getExpectedNetwork()).toEqual({
+      name: "testnet",
+      freighterNetwork: "TESTNET",
+      walletNetwork: "testnet",
+      label: "Testnet",
+    });
+  });
+
+  it.each(["mainnet", "MAINNET", "public", "PUBLIC", " pubnet "])(
+    "maps %j to mainnet",
+    async (value) => {
+      vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", value);
+      const { getExpectedNetwork } = await import("./config");
+
+      expect(getExpectedNetwork()).toEqual({
+        name: "mainnet",
+        freighterNetwork: "PUBLIC",
+        walletNetwork: "public",
+        label: "Mainnet",
+      });
+    },
+  );
+
+  it("falls back to testnet for an unrecognised value", async () => {
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "futurenet");
+    const { getExpectedNetwork } = await import("./config");
+
+    expect(getExpectedNetwork().name).toBe("testnet");
+  });
+});
