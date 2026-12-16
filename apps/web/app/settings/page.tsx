@@ -11,10 +11,17 @@ import {
 } from "@/lib/notification-preferences";
 import { Shield, Bell, Database, Palette, Monitor, Layers } from "lucide-react";
 import { clearAppStorage } from "@/lib/storage";
+import { useSettingsStore } from "@/store/settings";
 
 export default function SettingsPage() {
   const connected = useWalletStore((s) => s.connected);
   const address = useWalletStore((s) => s.address);
+  const keyboardShortcutsEnabled = useSettingsStore(
+    (s) => s.keyboardShortcutsEnabled,
+  );
+  const setKeyboardShortcutsEnabled = useSettingsStore(
+    (s) => s.setKeyboardShortcutsEnabled,
+  );
   const [displayDensity, setDisplayDensity] = useState<
     "comfortable" | "compact"
   >("comfortable");
@@ -174,6 +181,23 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={reducedMotion}
                 onChange={(e) => setReducedMotion(e.target.checked)}
+                className="w-5 h-5 accent-primary cursor-pointer"
+              />
+            </label>
+            <label className="flex items-center justify-between p-3 rounded-lg border border-border bg-card">
+              <div>
+                <span className="font-mono text-xs font-bold text-white block">
+                  Keyboard Shortcuts
+                </span>
+                <span className="text-slate-500 text-[10px] block mt-0.5">
+                  Single-key navigation: D dashboard, I invoices, M marketplace,
+                  L LP, S settings, H help
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={keyboardShortcutsEnabled}
+                onChange={(e) => setKeyboardShortcutsEnabled(e.target.checked)}
                 className="w-5 h-5 accent-primary cursor-pointer"
               />
             </label>

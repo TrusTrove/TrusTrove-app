@@ -2,6 +2,7 @@
 
 import React, { useId, useState } from "react";
 import { Invoice } from "@/types";
+import { AmountTooltip } from "@/components/AmountTooltip";
 import { InvoiceStatus } from "./InvoiceStatus";
 import { VerificationBadge } from "./VerificationBadge";
 import type { VerificationState } from "./VerificationBadge";
@@ -20,7 +21,6 @@ import {
   CheckSquare,
   Clock,
 } from "lucide-react";
-import { formatAmount } from "@/lib/assets";
 import { truncateAddress } from "@/lib/format";
 import { MAX_DISCOUNT_BPS, validateDiscountBps } from "@/lib/validation";
 import { useConfirmDialogStore } from "@/store/confirmDialog";
@@ -166,7 +166,11 @@ export const InvoiceCard = React.memo(function InvoiceCard({
             Face Value
           </span>
           <span className="text-lg font-bold font-mono text-foreground">
-            {formatAmount(invoice.faceValue, invoice.asset)}
+            <AmountTooltip
+              amount={invoice.faceValue}
+              asset={invoice.asset}
+              className="cursor-help"
+            />
           </span>
         </div>
         <div>
@@ -242,7 +246,11 @@ export const InvoiceCard = React.memo(function InvoiceCard({
           <div className="flex justify-between">
             <span className="text-muted-foreground">Funded liquidity:</span>
             <span className="font-bold text-sky-700 dark:text-sky-400">
-              {formatAmount(invoice.fundedAmount, invoice.asset)}
+              <AmountTooltip
+                amount={invoice.fundedAmount}
+                asset={invoice.asset}
+                className="cursor-help"
+              />
             </span>
           </div>
           {invoice.fundedAt && (

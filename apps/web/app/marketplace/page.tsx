@@ -21,6 +21,7 @@ import { useWalletStore } from "@/store/wallet";
 import { useProfile } from "@/hooks/useProfile";
 import { Invoice } from "@/types";
 import { formatAmount, fundedValueStroops } from "@/lib/assets";
+import { FundingCapacityBadge } from "@/components/invoice/FundingCapacityBadge";
 import { ShieldAlert, RotateCcw, Save, Trash2, Menu } from "lucide-react";
 
 const MARKETPLACE_FILTERS_KEY = "trusttrove:marketplace:filters";
@@ -778,6 +779,16 @@ export default function Marketplace() {
                       {t("console.clear")}
                     </button>
                   </div>
+
+                  {selectedInvoice.status === "Listed" && (
+                    <FundingCapacityBadge
+                      requiredAmount={fundedValueStroops(
+                        selectedInvoice.faceValue,
+                        selectedInvoice.discountBps,
+                      )}
+                      poolStats={stats}
+                    />
+                  )}
 
                   {/* LP Action: Fund from Pool Preview */}
                   {selectedInvoice.status === "Listed" &&
