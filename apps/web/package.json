@@ -58,7 +58,7 @@
     "@vitejs/plugin-react": "^6.0.3",
     "@vitest/coverage-v8": "^4.1.9",
     "axe-core": "^4.13.0",
-    "eslint": "^8",
+    "eslint": "^10",
     "eslint-config-next": "15.5.28",
     "jsdom": "^29.1.1",
     "postcss": "^8",
