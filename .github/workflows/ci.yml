@@ -20,6 +20,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Required check. A quick, read-only scan that installs nothing and runs no
+  # repository code. It runs in parallel and does not gate the other jobs.
+  malware-preflight:
+    name: malware-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Scan tracked files
+        run: python3 scripts/security/scan_repo.py .
+
   verify-frontend-and-sdk:
     name: Verify TypeScript Frontend & SDK
     runs-on: ubuntu-latest
