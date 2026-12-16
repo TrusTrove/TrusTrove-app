@@ -71,6 +71,22 @@ unless they prefer to remain anonymous.
 
 ## Audit Status
 
+### Dependency advisories
+
+CI enforces `pnpm audit --audit-level=high` in `.github/workflows/ci.yml`.
+Exceptions are tracked in `pnpm-workspace.yaml` under `auditConfig.ignoreGhsas`
+and `overrides`:
+
+- **Adding an ignore:** Only add an entry to `auditConfig.ignoreGhsas` when an
+  advisory cannot be resolved immediately via an upstream upgrade or `overrides`
+  pin. Every entry must include an inline comment stating the affected package,
+  why it is not exploitable or how it is mitigated in this deployment, an owner,
+  and a `Review-by: YYYY-MM-DD` date at most 90 days in the future.
+- **Removing an ignore:** Re-check open exceptions before their `Review-by` date
+  or when upgrading dependencies. Once `pnpm audit --audit-level=high` passes
+  without the exception, remove the GHSA ID and its comment from
+  `pnpm-workspace.yaml`.
+
 ### Zod collection validation (GHSA-mrhx-c7xc-m3w5)
 
 `apps/web` uses Zod 4.6.7. The SDK retains Zod 3 to preserve its published schema
@@ -84,11 +100,11 @@ if the schema surface changes.
 
 ### Next.js image optimization (GHSA-2464-fhr4-w9xw)
 
-The app remains on Next.js 14.2.35 with the default image optimizer enabled.
-`apps/web` pins Sharp to `^0.35.5`, the mitigation specified by the Next.js
-advisory for the optimizer path. There are no `next/image` component usages in
-app source, but the optimizer endpoint remains reachable; retain Sharp's patched
-minimum and revisit this mitigation on Next.js or Sharp upgrades.
+`apps/web` runs Next.js 15.5.28 with the default image optimizer enabled and
+pins Sharp to `^0.35.5`, the mitigation specified by the Next.js advisory for
+the optimizer path. There are no `next/image` component usages in app source,
+but the optimizer endpoint remains reachable; retain Sharp's patched minimum
+and revisit this mitigation on Next.js or Sharp upgrades.
 
 ### Next.js Server Actions (GHSA-p3m5-59mp-jv5r)
 
@@ -111,12 +127,11 @@ A security audit is planned prior to any mainnet deployment.
 
 ## Repository malware guard
 
-The `malware-preflight` job scans tracked files before CI installs dependencies,
-builds the web app, or runs Go code. A separate `malware-guard` workflow scans
-every pull request with the trusted base-branch scanner against a checkout of
-the exact proposed commit. It uses a read-only token and does not execute PR
-files. It also rejects edits to its scanner or workflow so a PR cannot silently
-disable the check.
+A single lightweight `malware-guard` workflow scans every pull request with the
+trusted base-branch scanner against a checkout of the exact proposed commit. It
+uses a read-only token, installs nothing, and never executes PR files, so a PR
+cannot swap the scanner for a no-op. It runs alongside the regular CI jobs
+rather than gating them.
 
 The scanner blocks editor startup configuration, reported PolinRider loader
 hashes and markers, hidden JavaScript after long whitespace, fake fonts,
@@ -131,10 +146,8 @@ until reviewed, since a trusted workspace can run a `runOn: folderOpen` task.
 The campaign patterns are described in
 [StepSecurity's PolinRider analysis](https://www.stepsecurity.io/blog/polinrider-malware-open-source-pull-requests).
 
-Repository rules should require both `malware-preflight` and the trusted
-`malware-guard` check for `main`, alongside the existing frontend and Go checks.
-To change the scanner or trusted workflow deliberately, a maintainer must use
-a reviewed administrative procedure.
+Repository rules can require the `malware-guard` check for `main` once this
+workflow is on `main`.
 
 ## Important Notice
 

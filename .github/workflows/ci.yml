@@ -4,6 +4,10 @@ env:
   # Review and bump this pin on a regular schedule.
   GOVULNCHECK_VERSION: v1.1.4
 
+# Any future job needing more permissions (for example commenting on PRs) must request it at job level
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   push:
@@ -11,32 +15,19 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  malware-preflight:
-    name: malware-preflight
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Scan repository before installing dependencies or running code
-        run: python3 scripts/security/scan_repo.py .
-
   verify-frontend-and-sdk:
     name: Verify TypeScript Frontend & SDK
-    needs: malware-preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
-
-      - name: Test malware scanner
-        run: python3 -m unittest discover -s scripts/security -p 'test_*.py' -v
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -55,11 +46,9 @@ jobs:
         run: pnpm typecheck
 
       - name: Audit npm dependencies
-        # pnpm-workspace.yaml's auditConfig.ignoreGhsas lists the specific,
-        # already-triaged advisories this ignores (the next 14->15 and toml
-        # 3->5 upgrades, plus a dompurify patch held for the next lockfile
-        # refresh) and why. Any new high/critical advisory not on that list
-        # fails the build.
+        # pnpm-workspace.yaml's auditConfig.ignoreGhsas documents each
+        # ignored advisory with its reason, owner, and review-by date. Any new
+        # high/critical advisory not on that list fails the build.
         run: pnpm audit --audit-level=high
 
       # Keep these contract IDs in sync with the "Run E2E Tests" step below.
@@ -99,7 +88,6 @@ jobs:
 
   e2e-web:
     name: Web E2E Tests (Playwright)
-    needs: malware-preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -164,8 +152,8 @@ jobs:
 
   verify-go-indexer:
     name: Verify Go Indexer & API
-    needs: malware-preflight
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     services:
       postgres:

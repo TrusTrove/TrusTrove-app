@@ -419,3 +419,52 @@ func TestHandlePatchInvoiceStatus_DBErrorReturns500(t *testing.T) {
 		t.Errorf("expected 500 on db error, got %d", rr.Code)
 	}
 }
+
+// The asset filter is validated before any database access, so these cases
+// exercise the real HandleGetInvoices without a live DB.
+func TestHandleGetInvoices_InvalidAssetReturns400(t *testing.T) {
+	h := readonlyTestHandler(t)
+	cases := map[string]string{
+		"not a strkey":         "INVALID",
+		"account not contract": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+		"bad checksum":         "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CA",
+		"too short":            "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6",
+	}
+	for name, asset := range cases {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/invoices?asset="+asset, nil)
+			rr := httptest.NewRecorder()
+			h.HandleGetInvoices(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("asset=%q: expected 400, got %d", asset, rr.Code)
+			}
+		})
+	}
+}
+
+func TestIsValidAssetContractID(t *testing.T) {
+	if !isValidAssetContractID("CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS") {
+		t.Error("expected a well-formed contract ID to be accepted")
+	}
+	if isValidAssetContractID("") {
+		t.Error("expected empty string to be rejected")
+	}
+}
+
+// Cursor validation happens before any database access, so these exercise the
+// real HandleGetInvoices without a live DB.
+func TestHandleGetInvoices_InvalidCursorReturns400(t *testing.T) {
+	h := readonlyTestHandler(t)
+	for _, url := range []string{
+		"/invoices?cursor=!!not-a-cursor!!",
+		"/invoices?cursor=bm9jb2xvbg", // base64url("nocolon")
+		"/invoices?cursor=&page=2",
+	} {
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		rr := httptest.NewRecorder()
+		h.HandleGetInvoices(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("%s: expected 400, got %d", url, rr.Code)
+		}
+	}
+}

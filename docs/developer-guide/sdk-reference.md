@@ -29,8 +29,26 @@ configureSDK({
     pool: process.env.NEXT_PUBLIC_POOL_CONTRACT_ID!,
     escrow: process.env.NEXT_PUBLIC_ESCROW_CONTRACT_ID!,
   },
+  // Optional transaction, polling, retry, fee, and allowance settings (defaults shown):
+  txTimeoutSeconds: 30,
+  txPollMaxAttempts: 30,
+  txPollIntervalMs: 1000,
+  retryMaxAttempts: 3,
+  retryBaseDelayMs: 1000,
+  baseFee: 100, // stroops (100..10_000_000; 1 XLM sanity cap)
+  allowanceExpiryLedgers: 535_680, // must not exceed the network's maximum entry TTL
 });
 ```
+
+### Transaction, Polling, Retry, Fee, and Allowance Options
+
+All timing, retry, fee, and allowance parameters are optional on `SDKConfig` and default to the values above:
+
+- **`txTimeoutSeconds`** (`1..3600`, default `30`): Transaction validity window in seconds passed to `TransactionBuilder.setTimeout(...)`.
+- **`txPollMaxAttempts`** (`1..1000`, default `30`) & **`txPollIntervalMs`** (`1..60000`, default `1000`): Confirmation polling budget after `sendTransaction`. If `txTimeoutSeconds` is longer than the polling window (`txPollMaxAttempts * txPollIntervalMs`), a transaction can still land on-chain after `TransactionTimeoutError` is thrown. Conversely, polling longer than `txTimeoutSeconds` is pointless because the transaction will already have expired.
+- **`retryMaxAttempts`** (`1..20`, default `3`) & **`retryBaseDelayMs`** (`1..60000`, default `1000`): Exponential backoff policy for retryable RPC reads, simulations, and transaction status polls.
+- **`baseFee`** (`100..10_000_000`, default `100`): Base inclusion fee per operation in stroops. Enforces `BASE_FEE` (`100`) as the floor and `10_000_000` stroops (1 XLM) as an upper sanity limit to guard against mistyped fees spending real funds.
+- **`allowanceExpiryLedgers`** (`1..10_000_000`, default `535_680`): Ledger offset from the latest ledger used when approving token allowances. Must not exceed the network's maximum entry TTL.
 
 Then import the individual clients directly:
 
@@ -60,6 +78,76 @@ const agents = new AgentRegistryClient(
 ```
 
 > **Note:** All write methods (`writeContract`) require a `signerPublicKey` argument — the Freighter wallet address that will sign the transaction. All read methods (`readContract`) also require it to build and simulate the transaction.
+
+## Simulation and pagination helpers
+
+Simulations estimate the base and resource fees, footprint, decoded return
+value, and authorization entries without preparing, signing, or submitting a
+transaction. Successful calls return a `SimulationResult`; rejected
+simulations throw `SimulationError`, whose `failureDetails` contains the method
+and RPC failure message.
+
+```typescript
+const preview = await invoice.simulateTransaction(
+  "list_for_financing",
+  args,
+  signerPublicKey,
+);
+preview.resourceFeeStroops; // bigint, resource fee only
+preview.requiredAuthorization; // Soroban authorization entries
+preview.failureDetails; // null on success
+```
+
+The invoice and event iterators accept a page-fetch function so applications
+can adapt their own cursor-based API. Pass each supplied cursor to the next
+request and forward the optional signal to `fetch` (or the chosen transport):
+
+```typescript
+import { iterateInvoices, iterateEvents } from "@trusttrove/sdk";
+
+for await (const item of iterateInvoices(
+  (cursor, signal) => fetchInvoiceCursorPage(cursor, signal),
+  { signal: abortController.signal },
+)) {
+  // Invoice IDs repeated across overlapping pages are yielded once.
+}
+
+for await (const event of iterateEvents(
+  (cursor, signal) => fetchEventCursorPage(cursor, signal),
+  { signal: abortController.signal },
+)) {
+  // `event` is an EventEntry.
+}
+```
+
+Each fetcher returns `{ items, nextCursor }`, where `nextCursor` is a non-empty
+string or `null` at the end. Missing/invalid cursors and cursor loops throw;
+abort signals stop traversal and are forwarded to the fetcher.
+
+Cash-flow helpers operate entirely on bigint stroops. Discounts round up to a
+stroop (matching the web preview), early-repayment refunds are proportional to
+the remaining term and round down, and net proceeds equal the initial advance
+plus that refund:
+
+```typescript
+import {
+  calculateAdvance,
+  calculateDiscount,
+  calculateEarlyRepaymentRefund,
+  calculateNetProceeds,
+} from "@trusttrove/sdk";
+
+const discount = calculateDiscount(faceValue, discountBps);
+const advance = calculateAdvance(faceValue, discountBps);
+const refund = calculateEarlyRepaymentRefund(
+  discount,
+  remainingTerm,
+  totalTerm,
+);
+const proceeds = calculateNetProceeds(advance, refund);
+```
+
+---
 
 ## Validation and transaction preflight
 

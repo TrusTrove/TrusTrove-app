@@ -62,6 +62,15 @@ function formatAmount(value: string) {
   });
 }
 
+export function isNavItemActive(
+  pathname: string | null,
+  href: string,
+): boolean {
+  if (!pathname) return false;
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 export function Navbar() {
   const t = useTranslations("Navbar");
   const pathname = usePathname();
@@ -75,6 +84,59 @@ export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const closeMobileMenu = () => setMobileMenuOpen(false);
+
+  const showTestnetFaucet =
+    !balancesLoading &&
+    (balances.usdc === null || parseFloat(balances.usdc) === 0);
+
+  const renderBalancesContent = () => (
+    <>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <Wallet className="w-3 h-3 text-sky-400" />
+        {balancesLoading ? (
+          <SkeletonShimmer className="h-3.5 w-14" />
+        ) : (
+          <>
+            <span className="text-[10px] font-mono text-foreground/80 font-bold">
+              {balances.usdc !== null
+                ? t("balanceAmount", {
+                    amount: formatAmount(balances.usdc),
+                    asset: "USDC",
+                  })
+                : t("balanceUnavailableUsdc")}
+            </span>
+            {showTestnetFaucet && (
+              <a
+                href="https://demo.stellar.org"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-mono text-amber-400 bg-amber-500/10 border border-amber-500/20 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {t("getTestnetUsdc")}
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+            )}
+          </>
+        )}
+      </div>
+      <div className="w-px h-3 bg-border" />
+      <div className="flex items-center gap-1.5">
+        <Wallet className="w-3 h-3 text-amber-400" />
+        {balancesLoading ? (
+          <SkeletonShimmer className="h-3.5 w-14" />
+        ) : (
+          <span className="text-[10px] font-mono text-foreground/80 font-bold">
+            {balances.xlm !== null
+              ? t("balanceAmount", {
+                  amount: formatAmount(balances.xlm),
+                  asset: "XLM",
+                })
+              : t("balanceEmptyXlm")}
+          </span>
+        )}
+      </div>
+    </>
+  );
 
   return (
     <nav className="sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md">
@@ -96,12 +158,13 @@ export function Navbar() {
 
             <div className="hidden md:flex space-x-1">
               {NAV_ITEMS.map((item) => {
-                const isActive = pathname === item.href;
+                const isActive = isNavItemActive(pathname, item.href);
                 const Icon = item.icon;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
+                    aria-current={isActive ? "page" : undefined}
                     data-tour={`nav-${item.key}`}
                     className={`px-3.5 py-1.5 rounded-lg text-xs font-bold font-mono tracking-wider uppercase transition-all duration-200 border flex items-center gap-1.5 ${
                       isActive
@@ -112,10 +175,14 @@ export function Navbar() {
                     {Icon && <Icon className="w-3.5 h-3.5" />}
                     <span>{t(`nav.${item.key}`)}</span>
                     {item.key === "profile" && connected && isVerified && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
-                        title={t("verifiedProfile")}
-                      />
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
+                          title={t("verifiedProfile")}
+                        />
+                        <span className="sr-only">{t("verifiedProfile")}</span>
+                      </>
                     )}
                   </Link>
                 );
@@ -131,53 +198,7 @@ export function Navbar() {
                   data-tour="balances"
                   className="hidden md:flex items-center gap-3 bg-background-secondary border border-border rounded-lg px-3 py-1"
                 >
-                  <div className="flex items-center gap-1.5 group relative">
-                    <Wallet className="w-3 h-3 text-sky-400" />
-                    {balancesLoading ? (
-                      <SkeletonShimmer className="h-3.5 w-14" />
-                    ) : (
-                      <>
-                        <span className="text-[10px] font-mono text-foreground/80 font-bold">
-                          {balances.usdc !== null
-                            ? t("balanceAmount", {
-                                amount: formatAmount(balances.usdc),
-                                asset: "USDC",
-                              })
-                            : t("balanceUnavailableUsdc")}
-                        </span>
-                        {(balances.usdc === null ||
-                          parseFloat(balances.usdc) === 0) && (
-                          <div className="absolute -top-8 left-1/2 -translate-x-1/2 hidden group-hover:block whitespace-nowrap bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] font-mono px-2 py-1 rounded-md shadow-lg z-50">
-                            <a
-                              href="https://demo.stellar.org"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex items-center gap-1 hover:underline"
-                            >
-                              {t("getTestnetUsdc")}{" "}
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  <div className="w-px h-3 bg-border" />
-                  <div className="flex items-center gap-1.5">
-                    <Wallet className="w-3 h-3 text-amber-400" />
-                    {balancesLoading ? (
-                      <SkeletonShimmer className="h-3.5 w-14" />
-                    ) : (
-                      <span className="text-[10px] font-mono text-foreground/80 font-bold">
-                        {balances.xlm !== null
-                          ? t("balanceAmount", {
-                              amount: formatAmount(balances.xlm),
-                              asset: "XLM",
-                            })
-                          : t("balanceEmptyXlm")}
-                      </span>
-                    )}
-                  </div>
+                  {renderBalancesContent()}
                 </div>
 
                 <div
@@ -265,12 +286,13 @@ export function Navbar() {
         <div className="md:hidden border-t border-border bg-background/95 px-4 py-4 shadow-2xl backdrop-blur-xl">
           <div className="flex flex-col gap-2">
             {NAV_ITEMS.map((item) => {
-              const isActive = pathname === item.href;
+              const isActive = isNavItemActive(pathname, item.href);
               const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={isActive ? "page" : undefined}
                   onClick={closeMobileMenu}
                   className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-bold font-mono uppercase tracking-wider transition ${
                     isActive
@@ -283,10 +305,14 @@ export function Navbar() {
                     {t(`nav.${item.key}`)}
                   </span>
                   {item.key === "profile" && connected && isVerified && (
-                    <span
-                      className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
-                      title={t("verifiedProfile")}
-                    />
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
+                        title={t("verifiedProfile")}
+                      />
+                      <span className="sr-only">{t("verifiedProfile")}</span>
+                    </>
                   )}
                 </Link>
               );
@@ -305,10 +331,17 @@ export function Navbar() {
             </button>
           </div>
 
+          {connected && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-background-secondary/70 px-4 py-2.5">
+              {renderBalancesContent()}
+            </div>
+          )}
+
           <div className="mt-4 sm:hidden flex items-center justify-between gap-4">
             <NotificationBell
               notifications={notifications}
               onOpen={markAllAsRead}
+              align="left"
             />
             <WalletConnect />
           </div>

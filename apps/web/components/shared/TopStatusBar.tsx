@@ -9,6 +9,7 @@ import {
   getEventDataString,
   type EventLog,
 } from "@/types";
+import { getExpectedNetwork } from "@/lib/config";
 
 interface TickerItem {
   id: string;
@@ -174,7 +175,7 @@ export function TopStatusBar() {
           <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
         </span>
         <span className="text-[10px] font-bold font-mono tracking-widest text-primary uppercase">
-          SOROBAN TESTNET — PROTOCOL V1.0
+          SOROBAN {getExpectedNetwork().label.toUpperCase()} — PROTOCOL V1.0
         </span>
       </div>
 

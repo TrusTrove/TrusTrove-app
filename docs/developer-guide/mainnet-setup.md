@@ -2,6 +2,10 @@
 
 This guide explains how to configure and deploy TrusTrove to the Stellar Mainnet. It covers environment variables, RPC endpoints, contract deployment, and network switching.
 
+## Mainnet Support Status (product decision)
+
+Stellar Mainnet is **not yet a supported production target** for the web app. The network selection itself works: `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` is honoured by the single `getExpectedNetwork()` helper in `apps/web/lib/config.ts`, which drives the Freighter network check, the "Switch to ..." button, transaction signing in `useAuth`, and the network labels in `TopStatusBar` and `TransactionPending`. A real mainnet launch still needs the contracts audited and deployed to mainnet first, so treat the steps below as the procedure to follow once that has happened, not as an endorsement of running production funds today.
+
 ## Overview
 
 The main difference between testnet and mainnet deployments is the network configuration:
