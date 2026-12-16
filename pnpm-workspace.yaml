@@ -97,8 +97,8 @@ overrides:
   undici: ">=7.30.1 <8"
   # Package: toml (resolved 5.0.1) — overrides toml 3.x from @stellar/stellar-sdk to fixed 5.0.1 (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
   toml: ">=5.0.1 <6"
-  # Package: dompurify (resolved 3.4.17) — overrides dompurify via jspdf to fixed 3.4.17 (GHSA-cg2g-xh64-v4q7). Owner: maintainers; Review-by: 2027-02-21
-  dompurify: ">=3.4.17 <4"
+  # Package: dompurify — overrides dompurify via jspdf to fixed >=3.5.0 (GHSA-cg2g-xh64-v4q7, GHSA-hrxw-jjj6-2g2j). Owner: maintainers; Review-by: 2027-02-21
+  dompurify: ">=3.5.0 <4"
   # Package: axios (resolved 1.20.0) — security patch floor for transitive axios via feaxios/@stellar/stellar-sdk. Owner: maintainers; Review-by: 2027-02-21
   axios: ">=1.20.0 <2"
   # Package: follow-redirects (resolved 1.16.2) — security patch floor (see commit 7be1dd5) for transitive axios/http clients. Owner: maintainers; Review-by: 2027-02-21

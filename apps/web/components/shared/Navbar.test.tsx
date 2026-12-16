@@ -15,6 +15,8 @@ function renderNavbar() {
 }
 
 const setRole = vi.fn();
+const mockUsePathname = vi.fn(() => "/dashboard");
+const mockUseProfile = vi.fn(() => ({ isVerified: false }));
 const mockBalancesState = vi.hoisted(() => ({
   balances: { usdc: "1" as string | null, xlm: "2" as string | null },
   loading: false,
