@@ -36,6 +36,11 @@ const { captureError } = createErrorHandler("useAuth");
  * @example
  * const { isAuthenticated, login, logout, loading, error } = useAuth();
  */
+export function normalizeNetworkForAuth(raw: string | undefined): string {
+  const network = raw || "TESTNET";
+  return network.toUpperCase() === "PUBLIC" ? "PUBLIC" : "TESTNET";
+}
+
 export function useAuth() {
   const address = useWalletStore((s) => s.address);
   const token = useWalletStore((s) => s.token);
