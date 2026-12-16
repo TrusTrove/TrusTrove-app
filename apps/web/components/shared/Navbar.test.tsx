@@ -2,7 +2,7 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { Navbar } from "./Navbar";
+import { Navbar, isNavItemActive } from "./Navbar";
 import messages from "@/messages/en.json";
 import { useOnboardingStore } from "@/store/onboarding";
 
@@ -26,7 +26,7 @@ vi.mock("next/link", () => ({
     ...props
   }: React.PropsWithChildren<{ href: string }>) => <a {...props}>{children}</a>,
 }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
+vi.mock("next/navigation", () => ({ usePathname: () => mockUsePathname() }));
 vi.mock("./WalletConnect", () => ({
   WalletConnect: () => <button>Connect</button>,
 }));
@@ -35,7 +35,7 @@ vi.mock("@/hooks/useBalances", () => ({
   useBalances: () => mockBalancesState,
 }));
 vi.mock("@/hooks/useProfile", () => ({
-  useProfile: () => ({ isVerified: false }),
+  useProfile: () => mockUseProfile(),
 }));
 vi.mock("@/hooks/useNotifications", () => ({
   useNotifications: () => ({ notifications: [], markAllAsRead: vi.fn() }),
