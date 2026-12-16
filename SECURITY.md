@@ -130,8 +130,8 @@ A security audit is planned prior to any mainnet deployment.
 A single lightweight `malware-guard` workflow scans every pull request with the
 trusted base-branch scanner against a checkout of the exact proposed commit. It
 uses a read-only token, installs nothing, and never executes PR files, so a PR
-cannot swap the scanner for a no-op. It runs alongside the regular CI jobs
-rather than gating them.
+cannot swap the scanner for a no-op. The `malware-preflight` job in CI runs the
+same scan in parallel with the other jobs, without gating them.
 
 The scanner blocks editor startup configuration, reported PolinRider loader
 hashes and markers, hidden JavaScript after long whitespace, fake fonts,
@@ -146,8 +146,8 @@ until reviewed, since a trusted workspace can run a `runOn: folderOpen` task.
 The campaign patterns are described in
 [StepSecurity's PolinRider analysis](https://www.stepsecurity.io/blog/polinrider-malware-open-source-pull-requests).
 
-Repository rules can require the `malware-guard` check for `main` once this
-workflow is on `main`.
+Repository rules require `malware-preflight`; `malware-guard` can be added once
+this workflow is on `main`.
 
 ## Important Notice
 
