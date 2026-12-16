@@ -1,4 +1,4 @@
--- Migration 011: Fix webhook_subscriptions GIN index usage
+-- Migration 017: Fix webhook_subscriptions GIN index usage
 --
 -- The query in ListActiveWebhookSubscriptionsForEvent previously used:
 --

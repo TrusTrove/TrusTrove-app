@@ -58,12 +58,6 @@ export function getExpectedNetwork(): NetworkConfig {
     : TESTNET;
 }
 
-const REQUIRED_ENV_VARS = [
-  "NEXT_PUBLIC_INVOICE_CONTRACT_ID",
-  "NEXT_PUBLIC_POOL_CONTRACT_ID",
-  "NEXT_PUBLIC_REGISTRY_CONTRACT_ID",
-  "NEXT_PUBLIC_STAKING_CONTRACT_ID",
-] as const;
 /**
  * Result of validating the required environment variables.
  *
