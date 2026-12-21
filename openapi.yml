@@ -1,171 +1,39 @@
 openapi: 3.0.3
 info:
-  title: Trusttrove Indexer API
-  description: API for querying indexed Stellar blockchain data including invoices, pool statistics, and ledger gap detection.
+  title: TrusTrove Indexer API
   version: 1.0.0
-servers:
-  - url: http://localhost:8000
-    description: Local development server
+  description: API for TrusTrove Indexer with readiness gates, gap tracking, and deprecation headers.
 paths:
-  /health:
+  /health/ready:
     get:
-      summary: Liveness check
-      description: Returns 200 if the service is running.
-      operationId: getHealth
-      tags:
-        - Health
+      summary: Indexer Readiness Check
+      description: Evaluates ledger lag and returns 503 if the indexer is behind.
       responses:
         '200':
-          description: Service is alive
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    example: ok
-  /ready:
-    get:
-      summary: Readiness check
-      description: Returns 200 if the service is ready to serve requests. Checks database connectivity and listener health.
-      operationId: getReady
-      tags:
-        - Health
-      responses:
-        '200':
-          description: Service is ready
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    example: ready
+          description: Indexer is ready and within acceptable ledger lag.
         '503':
-          description: Service is not ready
-          content:
-            application/json:
-              schema:
-                type: string
-  /v1/ledger-gaps/count:
+          description: Indexer is unready due to excessive ledger lag.
+  /api/v1/invoices:
     get:
-      summary: Count unfilled ledger gaps
-      description: Returns the number of ledger gaps that have not yet been cleared by successful backfill.
-      operationId: getLedgerGapCount
-      tags:
-        - Ledger Gaps
-      security:
-        - BasicAuth: []
+      summary: List Invoices
+      description: Retrieve invoices. Legacy fields trigger deprecation and sunset headers.
+      headers:
+        Deprecation:
+          description: Indicates the field or route is deprecated.
+          schema:
+            type: string
+        Sunset:
+          description: Date when the deprecated route or field will be removed.
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
-          description: Gap count retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  count:
-                    type: integer
-                    description: Number of unfilled gaps
-                    example: 2
-                  gaps:
-                    type: array
-                    description: List of unfilled gaps
-                    items:
-                      $ref: '#/components/schemas/LedgerGap'
-                  message:
-                    type: string
-                    description: Human-readable status message
-                    example: gaps will be cleared after successful backfill
-                  request_id:
-                    type: string
-                    description: Unique request identifier for log correlation
-        '401':
-          description: Unauthorized - valid monitor credentials required
-          content:
-            application/json:
-              schema:
-                type: string
-        '500':
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                type: string
-  /v1/ledger-gaps/list:
+          description: Successfully retrieved invoice list.
+  /api/v1/gaps:
     get:
-      summary: List all unfilled ledger gaps
-      description: Returns the complete list of ledger gaps that have not yet been cleared by successful backfill.
-      operationId: getLedgerGapList
-      tags:
-        - Ledger Gaps
-      security:
-        - BasicAuth: []
+      summary: Get Ledger Gaps
+      description: Returns recorded ledger gaps and current gap counter.
       responses:
         '200':
-          description: Gap list retrieved successfully
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  gaps:
-                    type: array
-                    description: List of unfilled gaps
-                    items:
-                      $ref: '#/components/schemas/LedgerGap'
-                  total:
-                    type: integer
-                    description: Total number of unfilled gaps
-                    example: 2
-                  message:
-                    type: string
-                    description: Human-readable status message
-                    example: each gap will be cleared after successful backfill
-                  request_id:
-                    type: string
-                    description: Unique request identifier for log correlation
-        '401':
-          description: Unauthorized - valid monitor credentials required
-          content:
-            application/json:
-              schema:
-                type: string
-        '500':
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                type: string
-components:
-  securitySchemes:
-    BasicAuth:
-      type: http
-      scheme: basic
-      description: Monitor endpoint credentials. Obtain username and password from indexer configuration.
-  schemas:
-    LedgerGap:
-      type: object
-      description: Represents a gap in the indexed ledger history that has not been backfilled.
-      properties:
-        startSeq:
-          type: integer
-          description: Inclusive start sequence number of the gap
-          example: 100
-        endSeq:
-          type: integer
-          description: Inclusive end sequence number of the gap
-          example: 199
-        discoveredAt:
-          type: string
-          format: date-time
-          description: Timestamp when the gap was first detected
-          example: "2024-01-15T10:30:00Z"
-        clearedAt:
-          type: string
-          format: date-time
-          description: Timestamp when the gap was cleared by successful backfill (null if uncleared)
-          nullable: true
-          example: null
+          description: List of gaps and count.
