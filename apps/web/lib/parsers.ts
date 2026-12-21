@@ -71,6 +71,7 @@ function manuallyParse(raw: RawInvoice): Invoice {
 function extraFields(raw: RawInvoice) {
   return {
     listedAt: raw.listed_at ? toNumber(raw.listed_at) : null,
+    expiredAt: raw.expired_at ? toNumber(raw.expired_at) : null,
     issuerConfirmedAt: raw.issuer_confirmed_at
       ? toNumber(raw.issuer_confirmed_at)
       : null,
