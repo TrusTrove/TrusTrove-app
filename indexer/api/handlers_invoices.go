@@ -141,6 +141,7 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 		"totalPages": totalPages,
 	}
 
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -150,6 +151,37 @@ func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 func isValidAssetContractID(s string) bool {
 	_, err := strkey.Decode(strkey.VersionByteContract, s)
 	return err == nil
+}
+
+// GET /invoices/{id}/events
+func (h *APIHandler) HandleGetInvoiceEvents(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		http.Error(w, "missing invoice id", http.StatusBadRequest)
+		return
+	}
+
+	invoice, err := h.getInvoiceByIDFn(r.Context(), id)
+	if err != nil {
+		internalError(w, r, "failed to retrieve invoice", err)
+		return
+	}
+	if invoice == nil {
+		http.Error(w, "invoice not found", http.StatusNotFound)
+		return
+	}
+
+	events, err := h.getInvoiceEventsFn(r.Context(), id)
+	if err != nil {
+		internalError(w, r, "failed to retrieve invoice events", err)
+		return
+	}
+	if events == nil {
+		events = []*db.EventLog{}
+	}
+
+	h.setWatermarkHeaders(w, r)
+	writeJSON(w, http.StatusOK, events)
 }
 
 func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request, status, issuer, asset, cursor string, limit int) {
@@ -173,6 +205,7 @@ func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request,
 	if nextCursor != "" {
 		next = &nextCursor
 	}
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"data":        invoices,
 		"limit":       limit,

@@ -142,17 +142,35 @@ paths:
           schema:
             type: string
             pattern: "^G[A-Z2-7]{55}$"
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            Opaque keyset cursor. Send `cursor=` (empty) for the first page,
+            then pass the previous response's `next_cursor`. Results are
+            ordered by `ledger_closed_at` desc, `ledger` desc, `id` desc for
+            stable traversal during active indexing. When present the response
+            is a `CursorEvents` envelope.
+          schema:
+            type: string
       responses:
         "200":
-          description: Indexed events
+          description: Indexed events. `EventLog[]` without `cursor`; `CursorEvents` when `cursor` is supplied.
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/EventLog"
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: "#/components/schemas/EventLog"
+                  - $ref: "#/components/schemas/CursorEvents"
         "400":
-          description: issuer is not a valid Stellar account address
+          description: issuer is not a valid Stellar account address, or cursor is invalid
           content:
             text/plain:
               schema:
@@ -213,6 +231,11 @@ paths:
           description: >-
             Invoice list: `PaginatedInvoices` for page/offset requests,
             `CursorInvoices` when `cursor` is supplied.
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
           content:
             application/json:
               schema:
@@ -271,10 +294,45 @@ paths:
       responses:
         "200":
           description: Invoice found
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Invoice"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /invoices/{id}/events:
+    get:
+      tags: [Invoices]
+      summary: List events for an invoice
+      description: Returns indexed on-chain events for the invoice, ordered by ledger/time ascending. Returns an empty array when the invoice exists but has no indexed events.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: a3f8c1d27e904b6a8d5f0139c2e7ab64f0d8c3b19a6e52f7b4c0d91e8a2735bc
+      responses:
+        "200":
+          description: Invoice event history
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EventLog"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -404,10 +462,38 @@ paths:
       responses:
         "200":
           description: Pool aggregate stats
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/PoolStats"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /pool/exposure-by-issuer:
+    get:
+      tags: [Pool]
+      summary: Active pool exposure grouped by issuer
+      description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points.
+      security: []
+      responses:
+        "200":
+          description: Exposure rows ordered by active_principal desc, issuer asc
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PoolIssuerExposure"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -564,6 +650,18 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+
+  headers:
+    XIndexerLedger:
+      description: Latest ledger processed by the indexer at response time.
+      schema:
+        type: integer
+        format: int64
+    XIndexerLedgerClosedAt:
+      description: Close time (Unix seconds) for the latest processed ledger, when known.
+      schema:
+        type: integer
+        format: int64
 
   parameters:
     Limit:
@@ -864,6 +962,21 @@ components:
           description: Cursor for the next page; null on the last page.
       required: [data, limit, next_cursor]
 
+    CursorEvents:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventLog"
+        limit:
+          type: integer
+        next_cursor:
+          type: string
+          nullable: true
+          description: Cursor for the next page; null on the last page.
+      required: [data, limit, next_cursor]
+
     EventLog:
       type: object
       properties:
@@ -934,6 +1047,22 @@ components:
         updated_at:
           type: string
           format: date-time
+
+    PoolIssuerExposure:
+      type: object
+      properties:
+        issuer:
+          type: string
+        active_principal:
+          type: string
+          description: Exact funded principal (stroops, decimal string) across active invoices.
+        invoice_count:
+          type: integer
+        share_of_total_bps:
+          type: integer
+          format: int64
+          description: Share of total active principal in basis points (0-10000).
+      required: [issuer, active_principal, invoice_count, share_of_total_bps]
 
     LPPosition:
       type: object

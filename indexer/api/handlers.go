@@ -39,7 +39,11 @@ type APIHandler struct {
 	getInvoiceByIDFn              func(context.Context, string) (*db.DbInvoice, error)
 	getPoolStatsFn                func(context.Context) (*db.DbPoolStats, error)
 	getPoolSnapshotsFn            func(context.Context, int) ([]*db.DbPoolSnapshotHistory, error)
+	getPoolExposureByIssuerFn     func(context.Context) ([]*db.PoolExposureByIssuer, error)
 	getRecentEventsFn             func(context.Context, int, string) ([]*db.EventLog, error)
+	getRecentEventsPageFn         func(context.Context, int, string, *db.EventCursor) ([]*db.EventLog, string, error)
+	getInvoiceEventsFn            func(context.Context, string) ([]*db.EventLog, error)
+	getIndexerWatermarkFn         func(context.Context) (*db.IndexerWatermark, error)
 	getProtocolStatsFn            func(context.Context) (*db.ProtocolStats, error)
 	patchInvoiceStatusFn          func(context.Context, string, string) error
 	storeInvoiceDocumentHashFn    func(context.Context, string, string) error
@@ -62,10 +66,14 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getInvoiceByIDFn: func(ctx context.Context, id string) (*db.DbInvoice, error) {
 			return db.GetInvoiceByID(ctx, db.Pool, id)
 		},
-		getPoolStatsFn:     db.GetPoolStats,
-		getPoolSnapshotsFn: db.GetPoolSnapshotHistory,
-		getRecentEventsFn:  db.GetRecentEvents,
-		getProtocolStatsFn: db.GetProtocolStats,
+		getPoolStatsFn:            db.GetPoolStats,
+		getPoolSnapshotsFn:        db.GetPoolSnapshotHistory,
+		getPoolExposureByIssuerFn: db.GetActivePoolExposureByIssuer,
+		getRecentEventsFn:         db.GetRecentEvents,
+		getRecentEventsPageFn:     db.GetRecentEventsPage,
+		getInvoiceEventsFn:        db.GetInvoiceEvents,
+		getIndexerWatermarkFn:     db.GetIndexerWatermark,
+		getProtocolStatsFn:        db.GetProtocolStats,
 		patchInvoiceStatusFn: func(ctx context.Context, id, status string) error {
 			return db.UpdateInvoiceStatus(ctx, db.Pool, id, status)
 		},
