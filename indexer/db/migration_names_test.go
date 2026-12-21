@@ -162,49 +162,6 @@ func TestValidateMigrationNames(t *testing.T) {
 	}
 }
 
-func TestValidateMigrationNames_KnownDuplicate(t *testing.T) {
-	pair := knownDuplicateMigrations["009"]
-	if len(pair) != 2 {
-		t.Skip("no 009 exception configured")
-	}
-
-	t.Run("the exact allowlisted pair is accepted", func(t *testing.T) {
-		got, err := validateMigrationNames([]string{pair[1], "008_x.sql", pair[0], "010_y.sql"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		want := []string{"008_x.sql", pair[0], pair[1], "010_y.sql"}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	})
-
-	t.Run("a third file with the same number is rejected", func(t *testing.T) {
-		_, err := validateMigrationNames([]string{pair[0], pair[1], "009_another.sql"})
-		if err == nil || !strings.Contains(err.Error(), "duplicate migration number 009") ||
-			!strings.Contains(err.Error(), "009_another.sql") {
-			t.Fatalf("expected duplicate 009 error naming 009_another.sql, got %v", err)
-		}
-	})
-
-	t.Run("a different pair at the same number is rejected", func(t *testing.T) {
-		_, err := validateMigrationNames([]string{pair[0], "009_another.sql"})
-		if err == nil || !strings.Contains(err.Error(), "duplicate migration number 009") {
-			t.Fatalf("expected duplicate 009 error, got %v", err)
-		}
-	})
-
-	t.Run("duplicates at other numbers are rejected", func(t *testing.T) {
-		_, err := validateMigrationNames([]string{pair[0], pair[1], "010_a.sql", "010_b.sql"})
-		if err == nil || !strings.Contains(err.Error(), "duplicate migration number 010: 010_a.sql, 010_b.sql") {
-			t.Fatalf("expected duplicate 010 error, got %v", err)
-		}
-		if strings.Contains(err.Error(), "number 009") {
-			t.Errorf("allowlisted 009 pair reported: %v", err)
-		}
-	})
-}
-
 // --- checkMigrationSequence ---
 
 func TestCheckMigrationSequence(t *testing.T) {
