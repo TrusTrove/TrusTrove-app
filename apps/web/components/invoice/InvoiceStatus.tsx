@@ -63,9 +63,38 @@ const statusColors: Record<
     text: "text-amber-400",
     icon: Flame,
   },
+  Expired: {
+    bg: "bg-rose-500/5",
+    border: "border-rose-500/25",
+    text: "text-rose-400",
+    icon: Clock,
+  },
 };
 
 export function InvoiceStatus({ status }: InvoiceStatusProps) {
+  const config = statusColors[status] || statusColors.Created;
+
+  const isPulsing =
+    status === "Active" || status === "Funded" || status === "Listed";
+  const Icon = config.icon;
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono tracking-wider uppercase border ${config.bg} ${config.border} ${config.text}`}
+      role="status"
+      aria-label={`Invoice status: ${status}`}
+      title={status}
+    >
+      <Icon
+        className={`w-3.5 h-3.5 ${isPulsing ? "animate-pulse" : ""}`}
+        aria-hidden="true"
+      />
+      <span>{status}</span>
+    </span>
+  );
+}
+
+export function InvoiceStatusOld({ status }: InvoiceStatusProps) {
   const config = statusColors[status] || statusColors.Created;
 
   const isPulsing =
