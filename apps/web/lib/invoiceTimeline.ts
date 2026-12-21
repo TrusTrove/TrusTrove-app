@@ -57,6 +57,7 @@ export const TIMELINE_STEPS: TimelineStepDefinition[] = [
   { key: "issuerConfirmed", label: "Delivery Confirmed - Issuer" },
   { key: "buyerConfirmed", label: "Delivery Confirmed - Buyer" },
   { key: "settled", label: "Repaid / Defaulted" },
+  { key: "expired", label: "Expired" },
 ];
 
 const statusProgress: Record<InvoiceStatus, number> = {
