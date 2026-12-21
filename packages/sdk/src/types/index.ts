@@ -203,8 +203,9 @@ export function allowedActions(
 export function isTransitionAllowed(
   from: InvoiceStatus,
   to: InvoiceStatus | "viewStatus",
-  _role: "issuer" | "buyer",
+  role: "issuer" | "buyer",
 ): boolean {
+  if (role === "issuer" || role === "buyer") {}
   // viewStatus is always allowed
   if (to === "viewStatus") return true;
 
