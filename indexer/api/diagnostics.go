@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"trusttrove/indexer/db"
+
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -61,14 +63,14 @@ func (h *APIHandler) HandleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	var lastLedger uint64
 	var queueAge int64
 
-	if h.db != nil {
-		if err := h.db.Ping(ctx); err != nil {
+	if db.Pool != nil {
+		if err := db.Pool.Ping(ctx); err != nil {
 			dbStatus = StatusUnhealthy
 		}
-		if ledger, err := h.db.GetLastProcessedLedger(ctx); err == nil {
+		if ledger, err := db.GetLastProcessedLedger(ctx, db.Pool); err == nil {
 			lastLedger = ledger
 		}
-		if age, err := h.db.GetQueueAgeSeconds(ctx); err == nil {
+		if age, err := db.GetQueueAgeSeconds(ctx, db.Pool); err == nil {
 			queueAge = age
 		}
 	} else {

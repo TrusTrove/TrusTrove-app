@@ -47,6 +47,7 @@ type Config struct {
 	ServerSeedGenerated      bool
 	SentryDSN                string
 	MetricsToken             string
+	OperatorKey              string
 }
 
 func LoadConfig() (*Config, error) {
@@ -236,6 +237,7 @@ func LoadConfig() (*Config, error) {
 		ServerSeedGenerated:      serverSeedGenerated,
 		SentryDSN:                strings.TrimSpace(os.Getenv("SENTRY_DSN")),
 		MetricsToken:             strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
+		OperatorKey:              strings.TrimSpace(os.Getenv("OPERATOR_KEY")),
 	}
 
 	if len(missing) > 0 {
