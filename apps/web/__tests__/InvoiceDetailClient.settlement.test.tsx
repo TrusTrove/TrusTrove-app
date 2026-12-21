@@ -37,7 +37,7 @@ describe("InvoiceDetailClient Settlement & Comparison", () => {
   });
 
   it("handles missing invoice boundary gracefully", () => {
-    const queryClient = new QueryClient();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <NextIntlClientProvider locale="en" messages={{}}>
       <QueryClientProvider client={queryClient}>
