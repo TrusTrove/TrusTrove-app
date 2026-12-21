@@ -27,16 +27,62 @@ tags:
   - name: Pool
   - name: Events
   - name: Webhooks
+  - name: Gaps
 
 security:
   - bearerAuth: []
 
-deprecationPolicy:
-  description: |
-    API deprecation policy:
-    When fields or routes are deprecated, the API issues standard `Deprecation` (value: `true`) and `Sunset` (HTTP date) response headers.
-
 paths:
+  /gaps:
+    get:
+      tags: [Gaps]
+      summary: List indexed ledger gaps
+      description: Returns the number of currently detected ledger gaps and the gap intervals.
+      security: []
+      responses:
+        "200":
+          description: Current ledger gaps
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gapCount:
+                    type: integer
+                  gaps:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LedgerGap"
+                required: [gapCount, gaps]
+        "500":
+          $ref: "#/components/responses/BadRequest"
+    post:
+      tags: [Gaps]
+      summary: Clear ledger gap via backfill
+      description: Records processed range and clears the gap after successful backfill.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from_ledger
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: to_ledger
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Gap cleared successfully
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /health:
     get:
       tags: [Health]
@@ -69,48 +115,6 @@ paths:
                   value:
                     status: degraded
                     error: listener or database unavailable
-
-  /ready:
-    get:
-      tags: [Health]
-      summary: Readiness check with ledger lag evaluation
-      description: Evaluates configurable maximum ledger lag and returns unavailable after a sustained breach. Liveness (/health) remains independent.
-      security: []
-      responses:
-        "200":
-          description: Indexer is ready and within allowed lag
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                  lag:
-                    type: integer
-                  latest_indexed:
-                    type: integer
-                  latest_chain:
-                    type: integer
-        "503":
-          description: Indexer lag exceeds maximum allowed threshold over sustained duration
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                  error:
-                    type: string
-                  lag:
-                    type: integer
-                  max_lag:
-                    type: integer
-                  latest_indexed:
-                    type: integer
-                  latest_chain:
-                    type: integer
 
   /auth:
     get:
@@ -1536,3 +1540,14 @@ components:
         asset: { type: string, description: "Asset identifier when present in event payload; may be empty." }
         contract_id: { type: string }
       required: [id, event_id, event_type, ledger, ledger_closed_at, transaction_ref, contract_id]
+
+    LedgerGap:
+      type: object
+      properties:
+        fromLedger:
+          type: integer
+          format: int64
+        toLedger:
+          type: integer
+          format: int64
+      required: [fromLedger, toLedger]
