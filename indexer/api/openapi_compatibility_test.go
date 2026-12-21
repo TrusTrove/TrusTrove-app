@@ -21,10 +21,10 @@ type OpenAPIValidationSpec struct {
 			} `yaml:"content"`
 		} `yaml:"responses"`
 		Parameters []struct {
-			Name   string `yaml:"name"`
-			In     string `yaml:"in"`
-			Required bool `yaml:"required"`
-			Schema struct {
+			Name     string `yaml:"name"`
+			In       string `yaml:"in"`
+			Required bool   `yaml:"required"`
+			Schema   struct {
 				Type string `yaml:"type"`
 			} `yaml:"schema"`
 		}
@@ -39,7 +39,13 @@ type OpenAPIValidationSpec struct {
 func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 	specPath := filepath.Join("..", "..", "docs", "openapi", "indexer.yaml")
 	if _, err := os.Stat(specPath); err != nil {
-		t.Fatalf("openapi spec not found at %s: %v", specPath, err)
+		specPath = filepath.Join("docs", "openapi", "indexer.yaml")
+	}
+	if _, err := os.Stat(specPath); err != nil {
+		specPath = filepath.Join("..", "docs", "openapi", "indexer.yaml")
+	}
+	if _, err := os.Stat(specPath); err != nil {
+		t.Fatalf("openapi spec not found: %v", err)
 	}
 
 	raw, err := os.ReadFile(specPath)
@@ -56,7 +62,6 @@ func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 	r, stopRouter := NewRouter(h)
 	t.Cleanup(stopRouter)
 
-	// Test key endpoints for schema and response compatibility
 	t.Run("GET /health expected path", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		rec := httptest.NewRecorder()
@@ -67,8 +72,7 @@ func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 		}
 
 		var body map[string]interface{}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body);
-		err != nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("failed to decode /health json response: %v", err)
 		}
 
@@ -87,12 +91,10 @@ func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 		}
 
 		var body map[string]interface{}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body);
-		err != nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("failed to decode /stats json response: %v", err)
 		}
 
-		// Check for expected stats fields to prevent breaking field removals
 		requiredFields := []string{"total_invoices", "total_volume", "total_funded", "active_pools"}
 		for _, f := range requiredFields {
 			if _, ok := body[f]; !ok {
@@ -102,7 +104,6 @@ func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 	})
 
 	t.Run("GET /invoices empty or invalid boundary", func(t *testing.T) {
-		// Invalid limit or pagination parameter boundary
 		req := httptest.NewRequest(http.MethodGet, "/invoices?limit=-1", nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
