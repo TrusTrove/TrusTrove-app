@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,7 +27,7 @@ type OpenAPIValidationSpec struct {
 			Schema struct {
 				Type string `yaml:"type"`
 			} `yaml:"schema"`
-		} `yaml:"parameters"`
+		}
 	}
 	Components struct {
 		Schemas map[string]yaml.Node `yaml:"schemas"`
