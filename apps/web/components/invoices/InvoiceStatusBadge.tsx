@@ -1,7 +1,7 @@
 import React from 'react';
-import { InvoiceStatus, InvoiceStatusBadge as CanonicalInvoiceStatusBadge } from '@/components/invoice/InvoiceStatus';
+import { InvoiceStatusBadge as CanonicalInvoiceStatusBadge } from '@/components/invoice/InvoiceStatus';
+import type { InvoiceStatus } from '@/types';
 
-export type { InvoiceStatus };
 
 
 export type InvoiceStatus = 'Created' | 'Listed' | 'Funded' | 'Active' | 'Confirmed' | 'Repaid' | 'Defaulted' | 'Expired' | string;
