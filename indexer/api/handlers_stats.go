@@ -158,6 +158,35 @@ func (h *APIHandler) HandleGetPoolSnapshots(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	asset := r.URL.Query().Get("asset")
+	if asset != "" && !isValidAssetContractID(asset) {
+		http.Error(w, "invalid asset parameter: must be a Stellar asset contract ID (C...)", http.StatusBadRequest)
+		return
+	}
+
+	// When asset/daily view is requested, serve deterministic daily snapshots.
+	if asset != "" || r.URL.Query().Get("period") == "daily" {
+		rows, err := db.GetDailyPoolSnapshots(r.Context(), asset, limit)
+		if err != nil {
+			internalError(w, r, "failed to retrieve pool snapshots", err)
+			return
+		}
+		type dailySnapshot struct {
+			Date                  string `json:"date"`
+			Asset                 string `json:"asset"`
+			UtilizationRateBps    int    `json:"utilizationRateBps"`
+			TotalYieldDistributed string `json:"totalYieldDistributed"`
+			ActiveInvoiceCount    int    `json:"activeInvoiceCount"`
+			TotalFunded           string `json:"totalFunded"`
+		}
+		out := make([]dailySnapshot, 0, len(rows))
+		for _, s := range rows {
+			out = append(out, dailySnapshot{Date: s.SnapshotDate, Asset: s.Asset, UtilizationRateBps: s.UtilizationRateBps, TotalYieldDistributed: s.TotalYieldDistributed, ActiveInvoiceCount: s.ActiveInvoiceCount, TotalFunded: s.TotalFunded})
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+
 	history, err := h.getPoolSnapshotsFn(r.Context(), limit)
 	if err != nil {
 		internalError(w, r, "failed to retrieve pool snapshots", err)

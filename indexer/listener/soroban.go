@@ -17,6 +17,7 @@ import (
 // SorobanEvent represents a normalized event emitted by a Soroban contract
 type SorobanEvent struct {
 	ID             string   `json:"id"`
+	TxHash         string   `json:"txHash,omitempty"`
 	ContractID     string   `json:"contractId"`
 	Ledger         int32    `json:"ledger"`
 	LedgerClosedAt string   `json:"ledgerClosedAt"`
@@ -26,14 +27,16 @@ type SorobanEvent struct {
 
 // rpcEvent matches the Soroban RPC getEvents response structure
 type rpcEvent struct {
-	Type           string   `json:"type"`
-	Ledger         int32    `json:"ledger"`
-	LedgerClosedAt string   `json:"ledgerClosedAt"`
-	ContractID     string   `json:"contractId"`
-	ID             string   `json:"id"`
-	PagingToken    string   `json:"pagingToken"`
-	Topic          []string `json:"topic"`
-	Value          struct {
+	Type            string   `json:"type"`
+	Ledger          int32    `json:"ledger"`
+	LedgerClosedAt  string   `json:"ledgerClosedAt"`
+	ContractID      string   `json:"contractId"`
+	ID              string   `json:"id"`
+	TxHash          string   `json:"txHash"`
+	TransactionHash string   `json:"transactionHash"`
+	PagingToken     string   `json:"pagingToken"`
+	Topic           []string `json:"topic"`
+	Value           struct {
 		Xdr string `json:"xdr"`
 	} `json:"value"`
 }
@@ -541,8 +544,13 @@ func (l *EventListener) pollEventsRange(ctx context.Context, startLedger, endLed
 				continue
 			}
 
+			txHash := ev.TxHash
+			if txHash == "" {
+				txHash = ev.TransactionHash
+			}
 			sorobanEv := SorobanEvent{
 				ID:             ev.ID,
+				TxHash:         txHash,
 				ContractID:     ev.ContractID,
 				Ledger:         ev.Ledger,
 				LedgerClosedAt: ev.LedgerClosedAt,

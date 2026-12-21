@@ -160,6 +160,82 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /transactions/{hash}:
+    get:
+      tags: [Events]
+      summary: Look up indexed events by transaction hash
+      description: >-
+        Resolves a transaction hash to indexed events affecting invoices or pool
+        operations. Returns 404 when the hash is valid but not indexed.
+      security: []
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-f0-9]{64}$"
+      responses:
+        "200":
+          description: Indexed events for the transaction
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transaction_hash: { type: string }
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/EventLog"
+                required: [transaction_hash, data]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /invoices/export:
+    get:
+      tags: [Invoices]
+      summary: Export issuer invoices as CSV
+      description: >-
+        Authenticated export of invoices owned by the caller's issuer address.
+        The export is not paginated and applies the same documented filters as
+        the list endpoint. Formula-leading cell values are escaped to reduce CSV
+        injection risk in spreadsheet clients.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
+        - name: asset
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: "^C[A-Z2-7]{55}$"
+      responses:
+        '200':
+          description: CSV export
+          content:
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          description: Forbidden
+        '429':
+          $ref: "#/components/responses/RateLimited"
+
   /invoices:
     get:
       tags: [Invoices]
@@ -487,7 +563,11 @@ paths:
     get:
       tags: [Pool]
       summary: Historical pool snapshots
-      description: Returns historical liquidity pool snapshots used for charts and trend analysis.
+      description: >-
+        Returns historical liquidity pool snapshots used for charts and trend analysis.
+        Use `period=daily` for deterministic per-asset daily snapshots derived from the
+        latest known indexed state (idempotent reruns). Gaps before initial indexing are
+        not backfilled.
       security: []
       parameters:
         - name: limit
@@ -498,6 +578,18 @@ paths:
             default: 100
             maximum: 500
           description: Maximum number of snapshots to return
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [hourly, daily]
+        - name: asset
+          in: query
+          required: false
+          description: Filter daily snapshots by funding asset (Stellar contract ID). Omit for all assets/global.
+          schema:
+            type: string
       responses:
         "200":
           description: Pool snapshots ordered by time (newest first)
@@ -506,7 +598,11 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: "#/components/schemas/PoolSnapshot"
+                  oneOf:
+                    - $ref: "#/components/schemas/PoolSnapshot"
+                    - $ref: "#/components/schemas/DailyPoolSnapshot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 
   /pool/exposure/by-buyer:
     get:
@@ -686,6 +782,48 @@ paths:
                     items:
                       $ref: "#/components/schemas/WebhookDeliveryAttempt"
                 required: [data]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/rotate-secret:
+    post:
+      tags: [Webhooks]
+      summary: Rotate webhook signing secret
+      description: >-
+        Creates a new active signing secret for the subscription and keeps the
+        previous secret valid for a bounded overlap window so in-flight/queued
+        deliveries can still be verified. The new secret is returned only in
+        this response; existing secrets are never retrievable afterward.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Secret rotated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  target_url: { type: string }
+                  event_types: { type: array, items: { type: string } }
+                  active: { type: boolean }
+                  signing_secret: { type: string }
+                  previous_secret_expires_at: { type: string, format: date-time, nullable: true }
+                  rotated_at: { type: string, format: date-time }
+                required: [id, target_url, event_types, active, signing_secret, rotated_at]
         '400':
           $ref: "#/components/responses/BadRequest"
         '401':
@@ -1095,6 +1233,25 @@ components:
         totalYieldDistributed:
           type: string
           description: Cumulative yield distributed up to this snapshot
+
+    DailyPoolSnapshot:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        asset:
+          type: string
+          description: Funding asset contract ID, or empty string for global snapshot.
+        utilizationRateBps:
+          type: integer
+        totalYieldDistributed:
+          type: string
+        activeInvoiceCount:
+          type: integer
+        totalFunded:
+          type: string
+      required: [date, asset, utilizationRateBps, totalYieldDistributed, activeInvoiceCount, totalFunded]
 
     ReceivablesAgingSummary:
       type: object

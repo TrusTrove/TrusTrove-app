@@ -297,3 +297,49 @@ func (h *APIHandler) HandleDeleteWebhook(w http.ResponseWriter, r *http.Request)
 
 	w.WriteHeader(http.StatusNoContent)
 }
+
+const defaultWebhookSecretOverlap = 24 * time.Hour
+
+var rotateWebhookSecretFn = func(ctx context.Context, id uuid.UUID, userAddr, newSecret string, overlap time.Duration) (*db.WebhookSubscription, error) {
+	return db.RotateWebhookSubscriptionSecret(ctx, id, userAddr, newSecret, overlap)
+}
+
+func (h *APIHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.Request) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+
+	secret, err := generateSecret()
+	if err != nil {
+		internalError(w, r, "failed to generate secret", err)
+		return
+	}
+
+	sub, err := rotateWebhookSecretFn(r.Context(), id, userAddr, secret, defaultWebhookSecretOverlap)
+	if err != nil {
+		internalError(w, r, "failed to rotate webhook secret", err)
+		return
+	}
+	if sub == nil {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"id":                         sub.ID,
+		"target_url":                 sub.TargetURL,
+		"event_types":                sub.EventTypes,
+		"active":                     sub.Active,
+		"signing_secret":             secret,
+		"previous_secret_expires_at": sub.PreviousSecretExpires,
+		"rotated_at":                 sub.UpdatedAt,
+	})
+}

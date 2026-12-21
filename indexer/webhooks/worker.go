@@ -246,6 +246,12 @@ func (w *DeliveryWorker) attemptDelivery(ctx context.Context, delivery *db.Webho
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-TrusTrove-Timestamp", ts)
 	req.Header.Set("X-TrusTrove-Signature", "sha256="+sig)
+	// During a bounded rotation overlap, also send the previous secret signature so
+	// receivers can verify with either key. The previous secret is never returned by the API.
+	if delivery.EndpointPreviousSecret != nil && *delivery.EndpointPreviousSecret != "" &&
+		delivery.PreviousSecretExpires != nil && time.Now().Before(*delivery.PreviousSecretExpires) {
+		req.Header.Set("X-TrusTrove-Signature-Previous", "sha256="+sign(*delivery.EndpointPreviousSecret, ts, delivery.Payload))
+	}
 
 	resp, err := w.client.Do(req)
 	if err != nil {
