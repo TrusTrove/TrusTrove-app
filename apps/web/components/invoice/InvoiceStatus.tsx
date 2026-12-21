@@ -63,6 +63,12 @@ const statusColors: Record<
     text: "text-amber-400",
     icon: Flame,
   },
+  Expired: {
+    bg: "bg-rose-500/5",
+    border: "border-rose-500/25",
+    text: "text-rose-400",
+    icon: Clock,
+  },
 };
 
 export function InvoiceStatus({ status }: InvoiceStatusProps) {
@@ -86,4 +92,8 @@ export function InvoiceStatus({ status }: InvoiceStatusProps) {
       <span>{status}</span>
     </span>
   );
+}
+
+export function InvoiceStatusBadge({ status }: InvoiceStatusProps) {
+  return <InvoiceStatus status={status} />;
 }
