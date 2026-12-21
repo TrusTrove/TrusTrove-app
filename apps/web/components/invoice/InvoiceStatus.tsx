@@ -71,6 +71,8 @@ const statusColors: Record<
   },
 };
 
+import { InvoiceStatusBadge } from "@/components/invoices/InvoiceStatusBadge";
+
 export function InvoiceStatus({ status }: InvoiceStatusProps) {
   return <InvoiceStatusBadge status={status} />;
 }
