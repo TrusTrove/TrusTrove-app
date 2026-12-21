@@ -8,7 +8,8 @@ export type InvoiceStatus =
   | "Active"
   | "Confirmed"
   | "Repaid"
-  | "Defaulted";
+  | "Defaulted"
+  | "Expired";
 
 /**
  * Supported asset types for invoicing and payments.
@@ -151,7 +152,7 @@ export const invoiceStatusTransitionMap: ReadonlyMap<
   readonly InvoiceStatus[]
 > = new Map<InvoiceStatus, InvoiceStatus[]>([
   ["Created", ["Listed"]],
-  ["Listed", ["Funded", "Defaulted"]],
+  ["Listed", ["Funded", "Defaulted", "Expired"]],
   ["Funded", ["Active", "Repaid", "Defaulted"]],
   ["Active", ["Confirmed", "Repaid", "Defaulted"]],
   ["Confirmed", ["Repaid", "Defaulted"]],
@@ -179,6 +180,7 @@ export function allowedActions(
     if (status === "Created") roleSpecific.push("listInvoice");
     if (status === "Listed" || status === "Funded")
       roleSpecific.push("cancelInvoice");
+    if (status === "Listed") roleSpecific.push("expireListing");
     if (status === "Active") roleSpecific.push("completeInvoice");
     if (status === "Confirmed") roleSpecific.push("shipGoods");
     if (status === "Repaid" || status === "Defaulted")
