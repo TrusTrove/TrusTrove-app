@@ -67,6 +67,7 @@ const statusProgress: Record<InvoiceStatus, number> = {
   Confirmed: 5,
   Repaid: 6,
   Defaulted: 6,
+  Expired: 1,
 };
 
 /** Index into {@link TIMELINE_STEPS} the invoice has reached. */
@@ -133,6 +134,7 @@ function getTxHash(
       invoice.status === "Defaulted"
         ? ["defaultedTxHash", "defaulted_tx_hash"]
         : ["repaidTxHash", "repaid_tx_hash"],
+    expired: ["expiredTxHash", "expired_tx_hash"],
   };
 
   for (const fieldName of fieldNames[key]) {

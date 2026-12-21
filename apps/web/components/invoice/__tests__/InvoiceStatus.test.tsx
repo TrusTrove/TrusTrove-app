@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { InvoiceStatus, InvoiceStatusBadge } from "../InvoiceStatus";
+import { InvoiceStatus } from "../InvoiceStatus";
 
 describe("InvoiceStatusBadge Expired and Stale Logic", () => {
   beforeEach(() => {
@@ -13,7 +13,7 @@ describe("InvoiceStatusBadge Expired and Stale Logic", () => {
   });
 
   it("renders Expired badge correctly", () => {
-    render(<InvoiceStatusBadge status="Expired" />);
+    render(<InvoiceStatus status="Expired" />);
     expect(screen.getByText("Expired")).toBeInTheDocument();
   });
 
