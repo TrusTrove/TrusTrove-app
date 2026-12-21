@@ -13,7 +13,7 @@ describe("InvoiceStatusBadge Expired and Stale Logic", () => {
   });
 
   it("renders Expired badge correctly", () => {
-    render(<InvoiceStatus status="Expired" />);
+    render(<InvoiceStatusBadge status="Expired" />);
     expect(screen.getByText("Expired")).toBeInTheDocument();
   });
 

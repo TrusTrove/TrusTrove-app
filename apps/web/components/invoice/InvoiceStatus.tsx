@@ -72,6 +72,10 @@ const statusColors: Record<
 };
 
 export function InvoiceStatus({ status }: InvoiceStatusProps) {
+  return <InvoiceStatusBadge status={status} />;
+}
+
+export function InvoiceStatusOld({ status }: InvoiceStatusProps) {
   const config = statusColors[status] || statusColors.Created;
 
   const isPulsing =
