@@ -1,6 +1,5 @@
 import React from 'react';
 import { InvoiceStatusBadge as CanonicalInvoiceStatusBadge } from '@/components/invoice/InvoiceStatus';
-
 import type { InvoiceStatus } from '@/types';
 
 
