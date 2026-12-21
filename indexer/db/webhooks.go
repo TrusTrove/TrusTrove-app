@@ -396,8 +396,8 @@ func textArrayToSlice(arr pgtype.Array[pgtype.Text]) []string {
 type WebhookAuditLog struct {
 	ID             int64     `json:"id"`
 	SubscriptionID uuid.UUID `json:"subscription_id"`
-	Actor          string    `json:"action"`
-	Action         string    `json:"action"`
+	Actor          string    `json:"actor"`
+	Verb           string    `json:"action"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
@@ -447,7 +447,7 @@ func ListWebhookAuditLogs(ctx context.Context, subscriptionID uuid.UUID, userAdd
 	logs := []*WebhookAuditLog{}
 	for rows.Next() {
 		var l WebhookAuditLog
-		if err := rows.Scan(&l.ID, &l.SubscriptionID, &l.Actor, &l.Action, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.SubscriptionID, &l.Actor, &l.Verb, &l.CreatedAt); err != nil {
 			return nil, true, fmt.Errorf("db: scan webhook audit log: %w", err)
 		}
 		logs = append(logs, &l)
@@ -466,6 +466,7 @@ func RequeueWebhookDelivery(ctx context.Context, deliveryID int64, subscriptionI
 	if err != nil {
 		return nil, false, fmt.Errorf("db: begin requeue webhook delivery: %w", err)
 	}
+	//nolint:errcheck
 	defer tx.Rollback(ctx)
 
 	var owner string

@@ -234,7 +234,7 @@ func TestHandleGetWebhookAuditLogs(t *testing.T) {
 		if gotID != id || userAddr != "GADDR..." || limit != 5 {
 			return nil, false, nil
 		}
-		return []*db.WebhookAuditLog{{ID: 1, SubscriptionID: id, Actor: userAddr, Action: "webhook.created", CreatedAt: time.Now()}}, true, nil
+		return []*db.WebhookAuditLog{{ID: 1, SubscriptionID: id, Actor: userAddr, Verb: "webhook.created", CreatedAt: time.Now()}}, true, nil
 	}
 
 	tests := []struct {
