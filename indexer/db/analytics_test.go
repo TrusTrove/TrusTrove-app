@@ -145,7 +145,7 @@ func TestGetPoolMaturityLadder(t *testing.T) {
 	insertAnalyticsInvoice(t, ctx, "mat-61-90", issuer, buyer, "Funded", 100, 20, now+75*day, now)
 	insertAnalyticsInvoice(t, ctx, "mat-90plus", issuer, buyer, "Funded", 100, 10, now+120*day, now)
 	// excluded
-	insertAnalyticsInvoice(t, ctx, "mat-repaid", issuer, buyer, "Repaid", 100, 999, now+10*day, now)
+	insertAnalyticsInvoice(t, ctx, "mat-repaid", issuer, buyer, "Repaid", 100, 100, now+10*day, now)
 
 	got, err := GetPoolMaturityLadder(ctx, Pool, now)
 	if err != nil {
