@@ -50,6 +50,8 @@ interface RawInvoice {
   buyer_confirmed_tx_hash?: unknown;
   repaid_tx_hash?: unknown;
   defaulted_tx_hash?: unknown;
+  expired_at?: number | null;
+  expired_tx_hash?: unknown;
 }
 
 /** Wire shape for `GET /pool/stats`. */
