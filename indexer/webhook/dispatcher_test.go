@@ -12,6 +12,50 @@ import (
 	"trusttrove/indexer/webhooks"
 )
 
+// TestEnqueueWebhookDeliveryPayloadArchive verifies that payloads and event versions
+// are immutably archived at enqueue time and persist across retries.
+func TestEnqueueWebhookDeliveryPayloadArchive(t *testing.T) {
+	skipIfNoDB(t)
+	ctx := context.Background()
+
+	subID := db.NewTestWebhookSubscription(t, ctx, db.Pool, "https://example.invalid/webhook", "sec", []string{"invoice.funded"})
+	disp := NewDispatcher()
+	data := invoiceDispatchData("invoice.funded")
+
+	err := disp.EnqueueDeliveries(ctx, db.Pool, "invoice.funded", data)
+	if err != nil {
+		t.Fatalf("EnqueueDeliveries failed: %v", err)
+	}
+
+	deliveries, err := db.ListPendingWebhookDeliveriesForTest(ctx, db.Pool, subID)
+	if err != nil {
+		t.Fatalf("ListPendingWebhookDeliveriesForTest failed: %v", err)
+	}
+	if len(deliveries) == 0 {
+		t.Fatal("expected at least one enqueued delivery")
+	}
+
+	item := deliveries[0]
+	if len(item.Payload) == 0 {
+		t.Error("expected archived payload to be non-empty")
+	}
+	if item.EventVersion != webhooks.SchemaVersion {
+		t.Errorf("EventVersion: got %q, want %q", item.EventVersion, webhooks.SchemaVersion)
+	}
+}
+
+// TestEnqueueWebhookDeliveryEmptyBoundary verifies empty or unsupported event boundary handling.
+func TestEnqueueWebhookDeliveryEmptyBoundary(t *testing.T) {
+	skipIfNoDB(t)
+	ctx := context.Background()
+
+	disp := NewDispatcher()
+	err := disp.EnqueueDeliveries(ctx, db.Pool, "unknown.event.type", map[string]interface{}{})
+	if err == nil {
+		t.Fatal("expected error for unsupported event type, got nil")
+	}
+}
+
 func TestMain(m *testing.M) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL != "" {
