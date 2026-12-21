@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { NextIntlClientProvider } from "next-intl";
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
