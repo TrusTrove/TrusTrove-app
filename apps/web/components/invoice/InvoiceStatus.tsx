@@ -63,9 +63,21 @@ const statusColors: Record<
     text: "text-amber-400",
     icon: Flame,
   },
+  Expired: {
+    bg: "bg-rose-500/5",
+    border: "border-rose-500/25",
+    text: "text-rose-400",
+    icon: Clock,
+  },
 };
 
+import { InvoiceStatusBadge } from "@/components/invoices/InvoiceStatusBadge";
+
 export function InvoiceStatus({ status }: InvoiceStatusProps) {
+  return <InvoiceStatusBadge status={status} />;
+}
+
+export function InvoiceStatusOld({ status }: InvoiceStatusProps) {
   const config = statusColors[status] || statusColors.Created;
 
   const isPulsing =
