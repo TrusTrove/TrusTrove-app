@@ -6,6 +6,8 @@ import { formatAmount } from "@/lib/assets";
 import { X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 
+
+import { InvoiceStatusBadge } from "./InvoiceStatusBadge";
 interface InvoiceCompareModalProps {
   invoices: Invoice[];
   onClose: () => void;
@@ -98,39 +100,9 @@ const COMPARISON_FIELDS: Array<{
   {
     key: "status",
     label: "Status",
-    render: (inv) => <InvoiceStatusBadge status={inv.status} />,
+    render: (inv) => <InvoiceStatus status={inv.status} />,
   },
 ];
-
-function InvoiceStatusBadge({ status }: { status: Invoice["status"] }) {
-  const statusStyles: Record<Invoice["status"], string> = {
-    Created: "bg-slate-500/20 text-slate-300",
-    Listed: "bg-sky-500/20 text-sky-400",
-    Funded: "bg-blue-500/20 text-blue-400",
-    Active: "bg-emerald-500/20 text-emerald-400",
-    Confirmed: "bg-amber-500/20 text-amber-400",
-    Repaid: "bg-primary/20 text-primary",
-    Defaulted: "bg-red-500/20 text-red-400",
-  };
-
-  const label: Record<Invoice["status"], string> = {
-    Created: "CREATED",
-    Listed: "LISTED",
-    Funded: "FUNDED",
-    Active: "ACTIVE",
-    Confirmed: "CONFIRMED",
-    Repaid: "REPAID",
-    Defaulted: "DEFAULTED",
-  };
-
-  return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded text-[9px] font-bold font-mono uppercase tracking-wider ${statusStyles[status]}`}
-    >
-      {label[status]}
-    </span>
-  );
-}
 
 export function InvoiceCompareModal({
   invoices,
