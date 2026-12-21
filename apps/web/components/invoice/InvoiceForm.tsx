@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useMemo, useState } from "react";
+import { endOfDay, parse } from "date-fns";
 import { useInvoiceActions } from "@/hooks/useInvoices";
 import { Button } from "@/components/ui/button";
 import { ShieldAlert, PlusCircle } from "lucide-react";
@@ -13,6 +14,24 @@ import { getErrorMessage } from "@/lib/errors";
 import { updateInvoiceStatus } from "@/lib/api";
 
 import { CONTRACT_IDS } from "@/lib/env";
+
+/**
+ * Parses a `yyyy-MM-dd` string emitted by the DatePicker as local midnight so
+ * comparisons against local `today` stay aligned in every timezone.
+ */
+export function parseLocalDueDate(value: string): Date {
+  return parse(value, "yyyy-MM-dd", new Date());
+}
+
+/**
+ * Converts a `yyyy-MM-dd` due date to a Unix timestamp in seconds representing
+ * the end of that local calendar day (`23:59:59.999` local time). Using the
+ * local day prevents UTC-negative timezones from shifting the date to the
+ * previous evening.
+ */
+export function toDueDateTimestamp(value: string): number {
+  return Math.floor(endOfDay(parseLocalDueDate(value)).getTime() / 1000);
+}
 
 export const SIMULATION_PLACEHOLDER_INVOICE_ID =
   "0000000000000000000000000000000000000000000000000000000000000000";
@@ -118,7 +137,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       return;
     }
 
-    const selectedDate = new Date(dueDate);
+    const selectedDate = parseLocalDueDate(dueDate);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     if (selectedDate.getTime() <= today.getTime()) {
@@ -158,7 +177,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       const faceValueStroops = BigInt(
         Math.floor(parsedValue * 10_000_000),
       ).toString();
-      const dueDateTimestamp = Math.floor(new Date(dueDate).getTime() / 1000);
+      const dueDateTimestamp = toDueDateTimestamp(dueDate);
 
       const response = await createInvoice({
         buyer,
