@@ -1,4 +1,5 @@
 import { useWalletStore } from "@/store/wallet";
+import { isValidInvoiceId } from "@/lib/invoice-id";
 import { parseInvoiceResponse } from "@/lib/parsers";
 // Single source of truth for which HTTP statuses count as transient. Lives in
 // lib/retry.ts, which deliberately has no imports, so this stays one-way.
@@ -815,7 +816,18 @@ export async function getInvoiceByID(
   id: string,
   options?: ApiRequestOptions,
 ): Promise<Invoice> {
-  const raw = await apiFetch<RawInvoice>(`/invoices/${id}`, options);
+  if (!isValidInvoiceId(id)) {
+    throw new ApiError({
+      kind: "http",
+      status: 404,
+      path: `/invoices/${encodeURIComponent(id)}`,
+      message: "Invalid invoice ID",
+    });
+  }
+  const raw = await apiFetch<RawInvoice>(
+    `/invoices/${encodeURIComponent(id)}`,
+    options,
+  );
   return parseInvoiceResponse(raw);
 }
 

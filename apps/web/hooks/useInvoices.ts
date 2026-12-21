@@ -1,4 +1,5 @@
 import { useRef, useCallback } from "react";
+import { isValidInvoiceId } from "@/lib/invoice-id";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getInvoices,
@@ -510,7 +511,7 @@ export function useInvoice(
   const invoiceQuery = useQuery({
     queryKey: ["invoice", id],
     queryFn: ({ signal }) => getInvoiceByID(id, { signal }),
-    enabled: !!id,
+    enabled: isValidInvoiceId(id),
     staleTime: 60000,
     initialData: options?.initialData,
   });
