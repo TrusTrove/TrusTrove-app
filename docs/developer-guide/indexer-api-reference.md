@@ -84,6 +84,23 @@ Returns current pool statistics aggregated from indexed events.
 }
 ```
 
+## GET /pool/exposure-by-issuer
+
+Returns active funded principal grouped by issuer for `Funded`, `Active`, and `Confirmed` invoices.
+
+```json
+[
+  {
+    "issuer": "GABC...",
+    "active_principal": "10000000",
+    "invoice_count": 2,
+    "share_of_total_bps": 10000
+  }
+]
+```
+
+Rows are ordered by `active_principal DESC, issuer ASC`. `active_principal` is an exact decimal string (stroops) and `share_of_total_bps` is an integer share of total active principal.
+
 ## GET /pool/position/:address
 
 Returns the LP position for a given Stellar address.
@@ -96,6 +113,27 @@ Returns the LP position for a given Stellar address.
   "deposit_count": 3
 }
 ```
+
+## Read response watermark
+
+Read endpoints that expose indexed state (`/events`, `/invoices`, `/invoices/{id}`, `/invoices/{id}/events`, `/pool/stats`, `/pool/exposure-by-issuer`, `/stats`) include:
+
+- `X-Indexer-Ledger`: latest processed ledger known by the indexer
+- `X-Indexer-Ledger-Closed-At`: Unix seconds close time for that ledger (when known)
+
+## GET /events
+
+Returns indexed Soroban events. Supports `limit` and optional `issuer` filter.
+
+Cursor pagination (stable under active indexing):
+
+- `GET /events?cursor=&limit=20` returns `{ "data": [...], "limit": 20, "next_cursor": "..." }`
+- pass `next_cursor` as `cursor` to fetch the next page
+- ordering: `ledger_closed_at DESC, ledger DESC, id DESC`
+
+## GET /invoices/:id/events
+
+Returns the event history for one invoice ordered by `ledger_closed_at ASC, ledger ASC, id ASC`, including ledger and transaction/event identifiers. Returns `[]` for an invoice with no indexed events.
 
 ## GET /stats
 

@@ -11,11 +11,12 @@ import (
 	"sync"
 	"time"
 
+	indexermiddleware "trusttrove/indexer/middleware"
+
 	"github.com/getsentry/sentry-go"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/golang-jwt/jwt/v5"
-	indexermiddleware "trusttrove/indexer/middleware"
 )
 
 func AuthMiddleware(jwtSecret string) func(http.Handler) http.Handler {
@@ -451,12 +452,14 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/stats", h.HandleGetStats)
 		r.Get("/events", h.HandleGetEvents)
 		r.Get("/transactions/{hash}", h.HandleGetEventsByTxHash)
-		r.Get("/invoices/{id}", h.HandleGetInvoiceByID)
 		r.Get("/invoices/by-document-hash/{hash}", h.HandleGetInvoicesByDocumentHash)
+		r.Get("/invoices/{id}/events", h.HandleGetInvoiceEvents)
+		r.Get("/invoices/{id}", h.HandleGetInvoiceByID)
 		r.Get("/invoices", h.HandleGetInvoices)
 		r.Get("/invoices/aging", h.HandleGetIssuerReceivablesAging)
 		r.Get("/parties/{address}/history", h.HandleGetPartyHistory)
 		r.Get("/pool/stats", h.HandleGetPoolStats)
+		r.Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
 		r.Get("/pool/snapshots", h.HandleGetPoolSnapshots)
 		r.Get("/pool/position/{address}", h.HandleGetLPPosition)
 		r.Get("/pool/exposure/by-buyer", h.HandleGetPoolExposureByBuyer)

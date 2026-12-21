@@ -1252,3 +1252,158 @@ func TestCheckpointValueConstraint(t *testing.T) {
 		t.Error("negative checkpoint value: expected constraint violation, got nil error")
 	}
 }
+
+func TestEventCursorRoundTrip(t *testing.T) {
+	c := EventCursor{LedgerClosedAt: 1700000000, Ledger: 42, ID: 7, EventID: "evt-1"}
+	enc := EncodeEventCursor(c)
+	got, err := DecodeEventCursor(enc)
+	if err != nil {
+		t.Fatalf("DecodeEventCursor: %v", err)
+	}
+	if got != c {
+		t.Fatalf("round trip mismatch: got %+v want %+v", got, c)
+	}
+	if _, err := DecodeEventCursor("not-base64!!"); err == nil {
+		t.Fatal("expected error for invalid base64")
+	}
+	if _, err := DecodeEventCursor("e30"); err == nil {
+		t.Fatal("expected error for missing fields")
+	}
+}
+
+func TestGetRecentEventsPage_AndInvoiceEvents(t *testing.T) {
+	skipIfNoDB(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	issuer := "GISSUEREVENTPAGE1234567890123456789012345678901234"
+	buyer := "GBUYEREVENTPAGE12345678901234567890123456789012345"
+	invoiceID := fmt.Sprintf("evt-page-%d", time.Now().UnixNano())
+	inv := newTestInvoice(invoiceID)
+	inv.Issuer = issuer
+	inv.Buyer = buyer
+	if _, err := InsertInvoice(ctx, Pool, inv); err != nil {
+		t.Fatalf("InsertInvoice: %v", err)
+	}
+	t.Cleanup(func() {
+		if Pool != nil {
+			_, _ = Pool.Exec(ctx, "DELETE FROM events_log WHERE data->>'invoice_id' = $1", invoiceID)
+			_, _ = Pool.Exec(ctx, "DELETE FROM invoices WHERE id = $1", invoiceID)
+		}
+	})
+
+	e1 := fmt.Sprintf("evt1-%d", now)
+	e2 := fmt.Sprintf("evt2-%d", now)
+	e3 := fmt.Sprintf("evt3-%d", now)
+	payload := map[string]string{"invoice_id": invoiceID}
+	if err := LogEventWithTxHash(ctx, Pool, e1, "aabbcc", "CCONTRACT", 100, now-2, "inv_created", payload); err != nil {
+		t.Fatalf("LogEventWithTxHash e1: %v", err)
+	}
+	if err := LogEventWithTxHash(ctx, Pool, e2, "aabbcc", "CCONTRACT", 101, now-1, "inv_funded", payload); err != nil {
+		t.Fatalf("LogEventWithTxHash e2: %v", err)
+	}
+	if err := LogEventWithTxHash(ctx, Pool, e3, "ddeeff001122", "CCONTRACT", 102, now, "inv_repaid", payload); err != nil {
+		t.Fatalf("LogEventWithTxHash e3: %v", err)
+	}
+
+	page1, next, err := GetRecentEventsPage(ctx, 2, "", nil)
+	if err != nil {
+		t.Fatalf("GetRecentEventsPage page1: %v", err)
+	}
+	if len(page1) != 2 {
+		t.Fatalf("page1 len=%d want 2", len(page1))
+	}
+	if next == "" {
+		t.Fatal("expected next cursor")
+	}
+	cur, err := DecodeEventCursor(next)
+	if err != nil {
+		t.Fatalf("DecodeEventCursor: %v", err)
+	}
+	page2, _, err := GetRecentEventsPage(ctx, 2, "", &cur)
+	if err != nil {
+		t.Fatalf("GetRecentEventsPage page2: %v", err)
+	}
+	if len(page2) == 0 {
+		t.Fatal("expected page2 results")
+	}
+
+	filtered, _, err := GetRecentEventsPage(ctx, 10, issuer, nil)
+	if err != nil {
+		t.Fatalf("GetRecentEventsPage filtered: %v", err)
+	}
+	found := false
+	for _, ev := range filtered {
+		if ev.EventID == e1 || ev.EventID == e2 || ev.EventID == e3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("expected filtered events for issuer")
+	}
+
+	byTx, err := GetEventsByTxHash(ctx, "aabbcc")
+	if err != nil {
+		t.Fatalf("GetEventsByTxHash: %v", err)
+	}
+	if len(byTx) < 2 {
+		t.Fatalf("GetEventsByTxHash len=%d want >=2", len(byTx))
+	}
+
+	invEvents, err := GetInvoiceEvents(ctx, invoiceID)
+	if err != nil {
+		t.Fatalf("GetInvoiceEvents: %v", err)
+	}
+	if len(invEvents) != 3 {
+		t.Fatalf("GetInvoiceEvents len=%d want 3", len(invEvents))
+	}
+	if invEvents[0].EventType != "inv_created" {
+		t.Fatalf("expected chronological order, got %s", invEvents[0].EventType)
+	}
+
+	empty, err := GetInvoiceEvents(ctx, "no-such-invoice")
+	if err != nil {
+		t.Fatalf("GetInvoiceEvents empty: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("expected empty, got %d", len(empty))
+	}
+}
+
+func TestGetIndexerWatermark(t *testing.T) {
+	skipIfNoDB(t)
+	ctx := context.Background()
+	now := time.Now().Unix()
+	eventID := fmt.Sprintf("wm-%d", now)
+	prev, _ := GetCheckpoint(ctx)
+	if err := UpsertCheckpoint(ctx, 777); err != nil {
+		t.Fatalf("UpsertCheckpoint: %v", err)
+	}
+	if err := LogEvent(ctx, Pool, eventID, "CCONTRACT", 777, now, "wm_test", map[string]string{"k": "v"}); err != nil {
+		t.Fatalf("LogEvent: %v", err)
+	}
+	t.Cleanup(func() {
+		if Pool != nil {
+			_, _ = Pool.Exec(ctx, "DELETE FROM events_log WHERE event_id = $1", eventID)
+			if prev > 0 {
+				_ = UpsertCheckpoint(context.Background(), prev)
+			}
+		}
+	})
+	wm, err := GetIndexerWatermark(ctx)
+	if err != nil {
+		t.Fatalf("GetIndexerWatermark: %v", err)
+	}
+	if wm.ProcessedLedger == 0 {
+		t.Fatal("expected non-zero watermark")
+	}
+	if wm.ProcessedLedgerClosedAt == nil {
+		t.Fatal("expected watermark close time")
+	}
+	latest, err := GetLatestProcessedLedger(ctx)
+	if err != nil {
+		t.Fatalf("GetLatestProcessedLedger: %v", err)
+	}
+	if latest < 777 {
+		t.Fatalf("latest ledger=%d want >=777", latest)
+	}
+}

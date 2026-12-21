@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -32,6 +33,7 @@ func (h *APIHandler) HandleGetStats(w http.ResponseWriter, r *http.Request) {
 	if h.statsData != nil && time.Since(h.statsCached) < 30*time.Second {
 		data := h.statsData
 		h.statsMu.RUnlock()
+		h.setWatermarkHeaders(w, r)
 		writeJSON(w, http.StatusOK, data)
 		return
 	}
@@ -62,6 +64,7 @@ func (h *APIHandler) HandleGetStats(w http.ResponseWriter, r *http.Request) {
 	h.statsCached = time.Now()
 	h.statsMu.Unlock()
 
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, stats)
 }
 
@@ -71,6 +74,7 @@ func (h *APIHandler) HandleGetPoolStats(w http.ResponseWriter, r *http.Request) 
 	// caller: one cache entry, keyed by nothing but the route (#1078).
 	if cached, ok := h.respCache.Get(poolStatsCacheKey); ok {
 		if stats, ok := cached.(*db.DbPoolStats); ok {
+			h.setWatermarkHeaders(w, r)
 			writeJSON(w, http.StatusOK, stats)
 			return
 		}
@@ -98,7 +102,27 @@ func (h *APIHandler) HandleGetPoolStats(w http.ResponseWriter, r *http.Request) 
 	}
 
 	h.respCache.Set(poolStatsCacheKey, stats, responseCacheTTL)
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (h *APIHandler) setWatermarkHeaders(w http.ResponseWriter, r *http.Request) {
+	fn := h.getIndexerWatermarkFn
+	if fn == nil {
+		fn = db.GetIndexerWatermark
+	}
+	wm, err := fn(r.Context())
+	if err != nil {
+		slog.Warn("failed to load indexer watermark", "error", err)
+		return
+	}
+	if wm == nil {
+		return
+	}
+	w.Header().Set("X-Indexer-Ledger", strconv.FormatInt(int64(wm.ProcessedLedger), 10))
+	if wm.ProcessedLedgerClosedAt != nil {
+		w.Header().Set("X-Indexer-Ledger-Closed-At", strconv.FormatInt(*wm.ProcessedLedgerClosedAt, 10))
+	}
 }
 
 // GET /events
@@ -122,12 +146,48 @@ func (h *APIHandler) HandleGetEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Cursor pagination: opt in with ?cursor= (empty for first page) and follow
+	// next_cursor. Ordered by ledger_closed_at desc, ledger desc, id desc so
+	// traversal is stable under active indexing.
+	if r.URL.Query().Has("cursor") {
+		cursor := r.URL.Query().Get("cursor")
+		var after *db.EventCursor
+		if cursor != "" {
+			c, err := db.DecodeEventCursor(cursor)
+			if err != nil {
+				http.Error(w, "invalid cursor parameter: use a next_cursor value returned by this endpoint", http.StatusBadRequest)
+				return
+			}
+			after = &c
+		}
+		events, nextCursor, err := h.getRecentEventsPageFn(r.Context(), limit, issuer, after)
+		if err != nil {
+			internalError(w, r, "failed to retrieve events", err)
+			return
+		}
+		if events == nil {
+			events = []*db.EventLog{}
+		}
+		var next *string
+		if nextCursor != "" {
+			next = &nextCursor
+		}
+		h.setWatermarkHeaders(w, r)
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"data":        events,
+			"limit":       limit,
+			"next_cursor": next,
+		})
+		return
+	}
+
 	// Both the page size and the optional issuer change the response, so the
 	// feed is cached per query and one caller's slice is never served to
 	// another (#1078).
 	cacheKey := fmt.Sprintf("events:%d:%s", limit, issuer)
 	if cached, ok := h.respCache.Get(cacheKey); ok {
 		if events, ok := cached.([]*db.EventLog); ok {
+			h.setWatermarkHeaders(w, r)
 			writeJSON(w, http.StatusOK, events)
 			return
 		}
@@ -146,6 +206,7 @@ func (h *APIHandler) HandleGetEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.respCache.Set(cacheKey, events, responseCacheTTL)
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, events)
 }
 
@@ -210,7 +271,22 @@ func (h *APIHandler) HandleGetPoolSnapshots(w http.ResponseWriter, r *http.Reque
 		})
 	}
 
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, snapshots)
+}
+
+// GET /pool/exposure-by-issuer
+func (h *APIHandler) HandleGetPoolExposureByIssuer(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.getPoolExposureByIssuerFn(r.Context())
+	if err != nil {
+		internalError(w, r, "failed to retrieve pool exposure by issuer", err)
+		return
+	}
+	if rows == nil {
+		rows = []*db.PoolExposureByIssuer{}
+	}
+	h.setWatermarkHeaders(w, r)
+	writeJSON(w, http.StatusOK, rows)
 }
 
 // GET /pool/position/{address}
@@ -258,6 +334,7 @@ func (h *APIHandler) HandleGetLPPosition(w http.ResponseWriter, r *http.Request)
 		depositCount = int(xdrutil.ParseU32(val))
 	}
 
+	h.setWatermarkHeaders(w, r)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"shares":        shares,
 		"usdc_value":    usdcValue,

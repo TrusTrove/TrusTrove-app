@@ -2,9 +2,11 @@ package db
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -434,6 +436,57 @@ func insertPoolSnapshotHistory(ctx context.Context, stats *DbPoolStats) error {
 	return nil
 }
 
+type PoolExposureByIssuer struct {
+	Issuer          string `json:"issuer"`
+	ActivePrincipal string `json:"active_principal"`
+	InvoiceCount    int    `json:"invoice_count"`
+	ShareOfTotalBps int64  `json:"share_of_total_bps"`
+}
+
+// GetActivePoolExposureByIssuer aggregates currently active funded invoices by issuer.
+// Active exposure includes Funded, Active, and Confirmed invoices (capital deployed, not yet returned).
+func GetActivePoolExposureByIssuer(ctx context.Context) ([]*PoolExposureByIssuer, error) {
+	const query = `
+		WITH per_issuer AS (
+			SELECT
+				issuer,
+				COALESCE(SUM(funded_amount), 0)::numeric AS active_principal,
+				COUNT(*)::int AS invoice_count
+			FROM invoices
+			WHERE status IN ('Funded', 'Active', 'Confirmed')
+			GROUP BY issuer
+		), totals AS (
+			SELECT COALESCE(SUM(active_principal), 0)::numeric AS total_principal FROM per_issuer
+		)
+		SELECT
+			p.issuer,
+			p.active_principal::text,
+			p.invoice_count,
+			CASE WHEN t.total_principal = 0 THEN 0
+				 ELSE FLOOR((p.active_principal * 10000) / t.total_principal)::bigint
+			END AS share_of_total_bps
+		FROM per_issuer p
+		CROSS JOIN totals t
+		ORDER BY p.active_principal DESC, p.issuer ASC`
+	rows, err := Pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("queries: get active pool exposure by issuer: %w", err)
+	}
+	defer rows.Close()
+	out := make([]*PoolExposureByIssuer, 0)
+	for rows.Next() {
+		var row PoolExposureByIssuer
+		if err := rows.Scan(&row.Issuer, &row.ActivePrincipal, &row.InvoiceCount, &row.ShareOfTotalBps); err != nil {
+			return nil, fmt.Errorf("queries: scan active pool exposure by issuer: %w", err)
+		}
+		out = append(out, &row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queries: iterate active pool exposure by issuer: %w", err)
+	}
+	return out, nil
+}
+
 func GetPoolSnapshotHistory(ctx context.Context, limit int) ([]*DbPoolSnapshotHistory, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -575,52 +628,165 @@ type EventLog struct {
 // invoice the event refers to (issue #1115): only events whose
 // data->>'invoice_id' belongs to an invoice issued by that account are
 // returned. Passing an empty issuer keeps the previous protocol-wide behaviour.
+// IndexerWatermark reports how far the indexer has advanced.
+type IndexerWatermark struct {
+	ProcessedLedger         int32  `json:"processed_ledger"`
+	ProcessedLedgerClosedAt *int64 `json:"processed_ledger_closed_at,omitempty"`
+}
+
+// GetIndexerWatermark returns the latest processed ledger from the checkpoint and
+// the best-known close time for that ledger (from events_log). The close time is
+// nil when the ledger has not been observed in events yet.
+func GetIndexerWatermark(ctx context.Context) (*IndexerWatermark, error) {
+	if Pool == nil {
+		return &IndexerWatermark{}, nil
+	}
+	ledger, err := GetCheckpoint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ledger == 0 {
+		// Backward-compatible fallback for pre-checkpoint rows.
+		ledger, err = GetLatestProcessedLedger(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	wm := &IndexerWatermark{ProcessedLedger: ledger}
+	if ledger == 0 {
+		return wm, nil
+	}
+	var closedAt int64
+	err = Pool.QueryRow(ctx, `SELECT COALESCE(MAX(ledger_closed_at), 0) FROM events_log WHERE ledger = $1`, ledger).Scan(&closedAt)
+	if err != nil {
+		return nil, fmt.Errorf("queries: get watermark close time: %w", err)
+	}
+	if closedAt > 0 {
+		wm.ProcessedLedgerClosedAt = &closedAt
+	}
+	return wm, nil
+}
+
+// EventCursor is an opaque keyset cursor for /events. Ordering matches the API:
+// ledger_closed_at DESC, ledger DESC, id DESC.
+type EventCursor struct {
+	LedgerClosedAt int64  `json:"t"`
+	Ledger         int32  `json:"l"`
+	ID             int    `json:"i"`
+	EventID        string `json:"e,omitempty"`
+}
+
+func EncodeEventCursor(c EventCursor) string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func DecodeEventCursor(s string) (EventCursor, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return EventCursor{}, fmt.Errorf("%w: not valid base64url", ErrInvalidCursor)
+	}
+	var c EventCursor
+	if err := json.Unmarshal(b, &c); err != nil {
+		return EventCursor{}, fmt.Errorf("%w: malformed cursor", ErrInvalidCursor)
+	}
+	if c.LedgerClosedAt < 0 || c.Ledger < 0 || c.ID <= 0 {
+		return EventCursor{}, fmt.Errorf("%w: missing cursor fields", ErrInvalidCursor)
+	}
+	return c, nil
+}
+
 func GetRecentEvents(ctx context.Context, limit int, issuer string) ([]*EventLog, error) {
+	events, _, err := GetRecentEventsPage(ctx, limit, issuer, nil)
+	return events, err
+}
+
+// GetRecentEventsPage returns up to limit events matching the optional issuer
+// filter, ordered by ledger_closed_at DESC, ledger DESC, id DESC, starting
+// after the given cursor. nextCursor is empty when there are no further rows.
+func GetRecentEventsPage(ctx context.Context, limit int, issuer string, after *EventCursor) ([]*EventLog, string, error) {
 	const selectColumns = `
 		SELECT e.id, e.event_id, COALESCE(e.tx_hash,''), e.contract_id, e.ledger, e.ledger_closed_at,
 		       e.event_type, e.data, COALESCE(i.issuer, '')`
 
-	// Two statements rather than one with an optional predicate: the filtered
-	// one drives off idx_invoices_issuer, and an `OR $2 = ''` alternative would
-	// stop the planner from using it.
-	const allEventsQuery = selectColumns + `
+	const baseJoin = `
 		FROM events_log e
-		LEFT JOIN invoices i ON i.id = e.data ->> 'invoice_id'
-		ORDER BY e.ledger_closed_at DESC, e.id DESC
-		LIMIT $1`
+		LEFT JOIN invoices i ON i.id = e.data ->> 'invoice_id'`
 
-	const issuerEventsQuery = selectColumns + `
-		FROM events_log e
-		JOIN invoices i ON i.id = e.data ->> 'invoice_id'
-		WHERE i.issuer = $2
-		ORDER BY e.ledger_closed_at DESC, e.id DESC
-		LIMIT $1`
-
-	query, args := allEventsQuery, []any{limit}
+	predicates := make([]string, 0, 2)
+	args := make([]any, 0, 6)
+	join := baseJoin
 	if issuer != "" {
-		query, args = issuerEventsQuery, []any{limit, issuer}
+		join = `
+		FROM events_log e
+		JOIN invoices i ON i.id = e.data ->> 'invoice_id'`
+		args = append(args, issuer)
+		predicates = append(predicates, fmt.Sprintf("i.issuer = $%d", len(args)))
 	}
+	if after != nil {
+		args = append(args, after.LedgerClosedAt, after.Ledger, after.ID)
+		predicates = append(predicates, fmt.Sprintf("(e.ledger_closed_at, e.ledger, e.id) < ($%d, $%d, $%d)", len(args)-2, len(args)-1, len(args)))
+	}
+	where := ""
+	if len(predicates) > 0 {
+		where = " WHERE " + strings.Join(predicates, " AND ")
+	}
+	args = append(args, limit+1)
+	query := selectColumns + join + where + fmt.Sprintf(" ORDER BY e.ledger_closed_at DESC, e.ledger DESC, e.id DESC LIMIT $%d", len(args))
 
 	rows, err := Pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("queries: get recent events: %w", err)
+		return nil, "", fmt.Errorf("queries: get recent events: %w", err)
 	}
 	defer rows.Close()
 
-	var events []*EventLog
+	events := make([]*EventLog, 0, limit+1)
 	for rows.Next() {
 		var ev EventLog
-		err := rows.Scan(
-			&ev.ID, &ev.EventID, &ev.TxHash, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt,
-			&ev.EventType, &ev.Data, &ev.InvoiceIssuer,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("queries: scan event: %w", err)
+		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.TxHash, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
+			return nil, "", fmt.Errorf("queries: scan event: %w", err)
 		}
 		events = append(events, &ev)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("queries: iterate events: %w", err)
+		return nil, "", fmt.Errorf("queries: iterate events: %w", err)
+	}
+
+	nextCursor := ""
+	if len(events) > limit {
+		events = events[:limit]
+		last := events[limit-1]
+		nextCursor = EncodeEventCursor(EventCursor{LedgerClosedAt: last.LedgerClosedAt, Ledger: last.Ledger, ID: last.ID, EventID: last.EventID})
+	}
+	return events, nextCursor, nil
+}
+
+// GetInvoiceEvents returns indexed events for a specific invoice, ordered by
+// ledger_closed_at ASC, ledger ASC, id ASC. An unknown/no-event invoice returns
+// an empty slice.
+func GetInvoiceEvents(ctx context.Context, invoiceID string) ([]*EventLog, error) {
+	const query = `
+		SELECT e.id, e.event_id, COALESCE(e.tx_hash,''), e.contract_id, e.ledger, e.ledger_closed_at,
+		       e.event_type, e.data, COALESCE(i.issuer, '')
+		FROM events_log e
+		LEFT JOIN invoices i ON i.id = e.data ->> 'invoice_id'
+		WHERE e.data ->> 'invoice_id' = $1
+		ORDER BY e.ledger_closed_at ASC, e.ledger ASC, e.id ASC`
+	rows, err := Pool.Query(ctx, query, invoiceID)
+	if err != nil {
+		return nil, fmt.Errorf("queries: get invoice events: %w", err)
+	}
+	defer rows.Close()
+	events := make([]*EventLog, 0)
+	for rows.Next() {
+		var ev EventLog
+		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.TxHash, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
+			return nil, fmt.Errorf("queries: scan invoice event: %w", err)
+		}
+		events = append(events, &ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queries: iterate invoice events: %w", err)
 	}
 	return events, nil
 }
