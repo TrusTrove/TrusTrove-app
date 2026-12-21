@@ -27,62 +27,41 @@ tags:
   - name: Pool
   - name: Events
   - name: Webhooks
-  - name: Gaps
 
 security:
   - bearerAuth: []
 
 paths:
-  /gaps:
+  /ready:
     get:
-      tags: [Gaps]
-      summary: List indexed ledger gaps
-      description: Returns the number of currently detected ledger gaps and the gap intervals.
+      tags: [Health]
+      summary: Readiness check
       security: []
       responses:
         "200":
-          description: Current ledger gaps
+          description: Indexer is ready and within lag limits
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  gapCount:
+                  status:
+                    type: string
+                  network_ledger:
                     type: integer
-                  gaps:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/LedgerGap"
-                required: [gapCount, gaps]
-        "500":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      tags: [Gaps]
-      summary: Clear ledger gap via backfill
-      description: Records processed range and clears the gap after successful backfill.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: from_ledger
-          in: query
-          required: true
-          schema:
-            type: integer
-            format: int64
-        - name: to_ledger
-          in: query
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        "200":
-          description: Gap cleared successfully
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
+                  indexed_ledger:
+                    type: integer
+        "503":
+          description: Indexer is unavailable due to database lag or connection error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  error:
+                    type: string
   /health:
     get:
       tags: [Health]
@@ -1540,14 +1519,3 @@ components:
         asset: { type: string, description: "Asset identifier when present in event payload; may be empty." }
         contract_id: { type: string }
       required: [id, event_id, event_type, ledger, ledger_closed_at, transaction_ref, contract_id]
-
-    LedgerGap:
-      type: object
-      properties:
-        fromLedger:
-          type: integer
-          format: int64
-        toLedger:
-          type: integer
-          format: int64
-      required: [fromLedger, toLedger]
