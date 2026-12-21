@@ -1,6 +1,5 @@
 import React from "react";
 import { Invoice } from "@/types";
-
 interface InvoiceActionsProps {
   invoice: Invoice;
   onExpireListing?: (id: string) => void;
