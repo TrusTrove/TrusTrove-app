@@ -699,6 +699,8 @@ func UpsertDailyPoolSnapshots(ctx context.Context, q Querier, asOf time.Time) er
 	}
 
 	// Per-asset deterministic snapshots derived from latest known indexed invoice state.
+	// Global row (asset='') is sourced from pool_snapshots above; per-asset rows capture
+	// funded/active totals per funding asset. Gaps before initial indexing are not backfilled.
 	_, err = q.Exec(ctx, `
 		INSERT INTO pool_daily_snapshots (
 			snapshot_date, asset, total_deposits, total_funded, available_liquidity,
@@ -706,16 +708,17 @@ func UpsertDailyPoolSnapshots(ctx context.Context, q Querier, asOf time.Time) er
 		)
 		SELECT $1::date,
 		       COALESCE(funding_asset, ''),
-		       '0',
-		       COALESCE(SUM(funded_amount) FILTER (WHERE status IN ('Funded','Active','Confirmed','Repaid')), 0)::TEXT,
-		       '0',
 		       0,
-		       '0',
+		       COALESCE(SUM(funded_amount) FILTER (WHERE status IN ('Funded','Active','Confirmed','Repaid')), 0),
+		       0,
+		       0,
+		       0,
 		       COUNT(*) FILTER (WHERE status IN ('Funded','Active','Confirmed'))::INT,
-		       '0',
+		       0,
 		       EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT,
 		       CURRENT_TIMESTAMP
 		FROM invoices
+		WHERE COALESCE(funding_asset, '') <> ''
 		GROUP BY COALESCE(funding_asset, '')
 		ON CONFLICT (snapshot_date, asset) DO UPDATE SET
 			total_funded = EXCLUDED.total_funded,
