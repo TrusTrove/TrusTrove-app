@@ -29,10 +29,11 @@ describe("invoiceStatusTransitionMap", () => {
     // Created can transition to Listed
     expect(invoiceStatusTransitionMap.get("Created")).toEqual(["Listed"]);
 
-    // Listed can transition to Funded or Defaulted
+    // Listed can transition to Funded, Defaulted, or Expired
     expect(invoiceStatusTransitionMap.get("Listed")).toEqual([
       "Funded",
       "Defaulted",
+      "Expired",
     ]);
 
     // Funded can transition to Active, Repaid, or Defaulted
@@ -71,10 +72,11 @@ describe("allowedActions", () => {
       "listInvoice",
     ]);
 
-    // Listed: issuer can viewStatus and cancelInvoice
+    // Listed: issuer can viewStatus, cancelInvoice, and expireListing
     expect(allowedActions("Listed", "issuer")).toEqual([
       "viewStatus",
       "cancelInvoice",
+      "expireListing",
     ]);
 
     // Funded: issuer can viewStatus and cancelInvoice
