@@ -149,7 +149,7 @@ export class InvoiceClient extends BaseContractClient {
    * @param signerPublicKey - The Stellar public key used to simulate the read call.
    * @returns The expiry window in seconds as a number.
    */
-  async getexpiryWindow(signerPublicKey: string): Promise<number> {
+  async getExpiryWindow(signerPublicKey: string): Promise<number> {
     return this.readContract("get_expiry_window", [], signerPublicKey, (val) =>
       Number(scValToNative(val)),
     );

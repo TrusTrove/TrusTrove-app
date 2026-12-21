@@ -1,1 +1,1 @@
-export { InvoiceStatusBadge } from './InvoiceStatusBadge';
+export { InvoiceStatusBadge, InvoiceStatus } from '@/components/invoice/InvoiceStatus';
