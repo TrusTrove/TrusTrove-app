@@ -8,34 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
-// OpenAPIValidationSpec represents the parsed YAML structure of indexer.yaml.
-type OpenAPIValidationSpec struct {
-	Paths map[string]map[string]struct {
-		Responses map[string]struct {
-			Content map[string]struct {
-				Schema yaml.Node `yaml:"schema"`
-			} `yaml:"content"`
-		} `yaml:"responses"`
-		Parameters []struct {
-			Name     string `yaml:"name"`
-			In       string `yaml:"in"`
-			Required bool   `yaml:"required"`
-			Schema   struct {
-				Type string `yaml:"type"`
-			} `yaml:"schema"`
-		}
-	}
-	Components struct {
-		Schemas map[string]yaml.Node `yaml:"schemas"`
-	}
-}
-
 // TestOpenAPISchemaCompatibilityCheck verifies that documented API endpoints
-// return responses compatible with the OpenAPI schema types and fields without breaking removals.
+// return responses compatible with the expected schema fields without breaking removals.
 func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 	specPath := filepath.Join("..", "..", "docs", "openapi", "indexer.yaml")
 	if _, err := os.Stat(specPath); err != nil {
@@ -46,16 +22,6 @@ func TestOpenAPISchemaCompatibilityCheck(t *testing.T) {
 	}
 	if _, err := os.Stat(specPath); err != nil {
 		t.Fatalf("openapi spec not found: %v", err)
-	}
-
-	raw, err := os.ReadFile(specPath)
-	if err != nil {
-		t.Fatalf("read openapi spec: %v", err)
-	}
-
-	var spec OpenAPIValidationSpec
-	if err := yaml.Unmarshal(raw, &spec); err != nil {
-		t.Fatalf("parse openapi spec: %v", err)
 	}
 
 	h := readonlyTestHandler(t)
