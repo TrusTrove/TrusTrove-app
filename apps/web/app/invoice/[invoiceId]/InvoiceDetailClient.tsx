@@ -322,6 +322,7 @@ export default function InvoiceDetailClient({
               {formatAmount(invoice.faceValue)}
             </span>
           </div>
+        </div>
 
           {/* Invoice Settlement Comparison & Settlement Breakdown */}
           <div className="bg-card border border-border rounded-lg p-5 space-y-4 font-mono">
@@ -360,8 +361,6 @@ export default function InvoiceDetailClient({
               <span className="text-[10px] text-muted-foreground font-bold uppercase block">Refund / Overage</span>
               <span className="text-foreground font-bold block">{formatAmount(0n, invoice.asset)}</span>
               <span className="text-[9px] text-muted-foreground block">No excess escrow balance</span>
-            </div>
-          </div>
         </div>
           </div>
         </div>
