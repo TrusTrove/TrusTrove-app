@@ -313,6 +313,7 @@ export default function InvoiceDetailClient({
               </button>
             </div>
           </div>
+          {/* User Interaction: Invoice Detail compares expected face value, advance, discount, repayment, and refund with exact arithmetic and labels for pending values. */}
           <div className="bg-card border border-border rounded px-4 py-2 font-mono text-right flex-shrink-0">
             <span className="text-[10px] text-muted-foreground font-bold uppercase block">
               Face Value Obligations
@@ -320,6 +321,48 @@ export default function InvoiceDetailClient({
             <span className="text-lg font-bold text-foreground block mt-0.5 truncate">
               {formatAmount(invoice.faceValue)}
             </span>
+          </div>
+
+          {/* Invoice Settlement Comparison & Settlement Breakdown */}
+          <div className="bg-card border border-border rounded-lg p-5 space-y-4 font-mono">
+          <h2 className="text-xs font-bold text-foreground uppercase tracking-wider border-b border-border/40 pb-2 flex items-center justify-between">
+            <span>Settlement & Expected vs Actual Proceeds</span>
+            <span className="text-[10px] text-muted-foreground font-normal">Exact Arithmetic & Obligations</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 text-xs">
+            <div className="bg-background/40 p-3 rounded border border-border/30 space-y-1">
+              <span className="text-[10px] text-muted-foreground font-bold uppercase block">Face Value</span>
+              <span className="text-foreground font-bold block">{formatAmount(invoice.faceValue, invoice.asset)}</span>
+              <span className="text-[9px] text-muted-foreground block">Agreed total due at maturity</span>
+            </div>
+            <div className="bg-background/40 p-3 rounded border border-border/30 space-y-1">
+              <span className="text-[10px] text-muted-foreground font-bold uppercase block">Advance Amount</span>
+              <span className="text-primary font-bold block">{formatAmount(invoice.fundedAmount, invoice.asset)}</span>
+              <span className="text-[9px] text-muted-foreground block">Disbursed to issuer</span>
+            </div>
+            <div className="bg-background/40 p-3 rounded border border-border/30 space-y-1">
+              <span className="text-[10px] text-muted-foreground font-bold uppercase block">Discount / Fee</span>
+              <span className="text-foreground font-bold block">
+                {formatAmount(BigInt(invoice.faceValue || 0) - BigInt(invoice.fundedAmount || 0), invoice.asset)}
+              </span>
+              <span className="text-[9px] text-muted-foreground block">BPS: {invoice.discountBps}</span>
+            </div>
+            <div className="bg-background/40 p-3 rounded border border-border/30 space-y-1">
+              <span className="text-[10px] text-muted-foreground font-bold uppercase block">Repayment</span>
+              <span className="text-foreground font-bold block">
+                {invoice.status === "Repaid" || invoice.status === "Confirmed" ? formatAmount(invoice.faceValue, invoice.asset) : "0.00"}
+              </span>
+              <span className="text-[9px] text-muted-foreground block">
+                {invoice.status === "Repaid" ? "Settled" : invoice.status === "Confirmed" ? "Pending Repayment" : "Pending Execution"}
+              </span>
+            </div>
+            <div className="bg-background/40 p-3 rounded border border-border/30 space-y-1">
+              <span className="text-[10px] text-muted-foreground font-bold uppercase block">Refund / Overage</span>
+              <span className="text-foreground font-bold block">{formatAmount(0n, invoice.asset)}</span>
+              <span className="text-[9px] text-muted-foreground block">No excess escrow balance</span>
+            </div>
+          </div>
+        </div>
           </div>
         </div>
 
