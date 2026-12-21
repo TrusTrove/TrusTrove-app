@@ -21,6 +21,7 @@ servers:
 
 tags:
   - name: Health
+  - name: Diagnostics
   - name: Auth
   - name: Invoices
   - name: Stats
@@ -32,6 +33,30 @@ security:
   - bearerAuth: []
 
 paths:
+  /diagnostics:
+    get:
+      tags: [Diagnostics]
+      summary: Operator health diagnostics
+      description: Reports detailed component status, last processed ledger, and queue age for operators.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Diagnostics details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  database: { type: string, enum: [HEALTHY, DEGRADED, UNHEALTHY] }
+                  rpc: { type: string, enum: [HEALTHY, DEGRADED, UNHEALTHY] }
+                  listener: { type: string, enum: [HEALTHY, DEGRADED, UNHEALTHY] }
+                  last_ledger: { type: integer, format: int64 }
+                  queue_age_seconds: { type: integer, format: int64 }
+                required: [database, rpc, listener, last_ledger, queue_age_seconds]
+        "403":
+          description: Forbidden - operator key or role required
+
   /health:
     get:
       tags: [Health]

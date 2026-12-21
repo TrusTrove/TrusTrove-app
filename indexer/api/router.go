@@ -425,6 +425,9 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.With(metricsTokenMiddleware(h.cfg.MetricsToken)).Get("/metrics", metrics)
 	}
 
+	// Operator diagnostics endpoint
+	r.Get("/diagnostics", h.HandleDiagnostics)
+
 	// Health check
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
