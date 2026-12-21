@@ -40,11 +40,13 @@ type APIHandler struct {
 	getPoolStatsFn                func(context.Context) (*db.DbPoolStats, error)
 	getPoolSnapshotsFn            func(context.Context, int) ([]*db.DbPoolSnapshotHistory, error)
 	getRecentEventsFn             func(context.Context, int, string) ([]*db.EventLog, error)
+	getEventsByTxHashFn           func(context.Context, string) ([]*db.EventLog, error)
 	getProtocolStatsFn            func(context.Context) (*db.ProtocolStats, error)
 	patchInvoiceStatusFn          func(context.Context, string, string) error
 	storeInvoiceDocumentHashFn    func(context.Context, string, string) error
 	getInvoiceIDsByDocumentHashFn func(context.Context, string) ([]string, error)
 	getPartyHistoryFn             func(context.Context, string, int64) (*db.PartyHistory, error)
+	exportInvoicesForIssuerFn     func(context.Context, string, string, string) ([]*db.DbInvoice, error)
 	readContractFn                func(ctx context.Context, rpcURL string, contractID string, method string, args []xdr.ScVal, serverKP *keypair.Full) (xdr.ScVal, error)
 }
 
@@ -62,10 +64,11 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getInvoiceByIDFn: func(ctx context.Context, id string) (*db.DbInvoice, error) {
 			return db.GetInvoiceByID(ctx, db.Pool, id)
 		},
-		getPoolStatsFn:     db.GetPoolStats,
-		getPoolSnapshotsFn: db.GetPoolSnapshotHistory,
-		getRecentEventsFn:  db.GetRecentEvents,
-		getProtocolStatsFn: db.GetProtocolStats,
+		getPoolStatsFn:      db.GetPoolStats,
+		getPoolSnapshotsFn:  db.GetPoolSnapshotHistory,
+		getRecentEventsFn:   db.GetRecentEvents,
+		getEventsByTxHashFn: getEventsByTxHashFnDefault,
+		getProtocolStatsFn:  db.GetProtocolStats,
 		patchInvoiceStatusFn: func(ctx context.Context, id, status string) error {
 			return db.UpdateInvoiceStatus(ctx, db.Pool, id, status)
 		},
@@ -78,7 +81,8 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getPartyHistoryFn: func(ctx context.Context, address string, now int64) (*db.PartyHistory, error) {
 			return db.GetPartyHistory(ctx, db.Pool, address, now)
 		},
-		readContractFn: soroban.ReadContract,
+		exportInvoicesForIssuerFn: exportInvoicesForIssuerFn,
+		readContractFn:            soroban.ReadContract,
 	}, nil
 }
 

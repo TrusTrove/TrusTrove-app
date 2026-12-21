@@ -14,13 +14,15 @@ import (
 
 // WebhookSubscription represents a webhook subscription in the database.
 type WebhookSubscription struct {
-	ID            uuid.UUID `json:"id"`
-	TargetURL     string    `json:"target_url"`
-	EventTypes    []string  `json:"event_types"`
-	SigningSecret string    `json:"signing_secret"`
-	Active        bool      `json:"active"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID                    uuid.UUID  `json:"id"`
+	TargetURL             string     `json:"target_url"`
+	EventTypes            []string   `json:"event_types"`
+	SigningSecret         string     `json:"signing_secret"`
+	PreviousSigningSecret *string    `json:"previous_signing_secret,omitempty"`
+	PreviousSecretExpires *time.Time `json:"previous_secret_expires_at,omitempty"`
+	Active                bool       `json:"active"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 // DefaultClaimLockTTL is how long ClaimPendingDeliveries holds a row for a
@@ -31,23 +33,25 @@ const DefaultClaimLockTTL = 60 * time.Second
 
 // WebhookDelivery represents a webhook delivery attempt in the database.
 type WebhookDelivery struct {
-	ID             int64           `json:"id"`
-	SubscriptionID uuid.UUID       `json:"subscription_id"`
-	EventType      string          `json:"event_type"`
-	EventID        string          `json:"event_id"`
-	Payload        json.RawMessage `json:"payload"`
-	Attempts       int             `json:"attempts"`
-	MaxAttempts    int             `json:"max_attempts"`
-	NextAttemptAt  time.Time       `json:"next_attempt_at"`
-	LockedUntil    *time.Time      `json:"locked_until"`
-	LastStatus     *int            `json:"last_status"`
-	LastResponse   *string         `json:"last_response"`
-	LastError      *string         `json:"last_error"`
-	Status         string          `json:"status"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
-	EndpointURL    string          `json:"endpoint_url"`    // denormalized for worker convenience
-	EndpointSecret string          `json:"endpoint_secret"` // denormalized for worker convenience
+	ID                     int64           `json:"id"`
+	SubscriptionID         uuid.UUID       `json:"subscription_id"`
+	EventType              string          `json:"event_type"`
+	EventID                string          `json:"event_id"`
+	Payload                json.RawMessage `json:"payload"`
+	Attempts               int             `json:"attempts"`
+	MaxAttempts            int             `json:"max_attempts"`
+	NextAttemptAt          time.Time       `json:"next_attempt_at"`
+	LockedUntil            *time.Time      `json:"locked_until"`
+	LastStatus             *int            `json:"last_status"`
+	LastResponse           *string         `json:"last_response"`
+	LastError              *string         `json:"last_error"`
+	Status                 string          `json:"status"`
+	CreatedAt              time.Time       `json:"created_at"`
+	UpdatedAt              time.Time       `json:"updated_at"`
+	EndpointURL            string          `json:"endpoint_url"`    // denormalized for worker convenience
+	EndpointSecret         string          `json:"endpoint_secret"` // denormalized for worker convenience
+	EndpointPreviousSecret *string         `json:"endpoint_previous_secret,omitempty"`
+	PreviousSecretExpires  *time.Time      `json:"previous_secret_expires_at,omitempty"`
 }
 
 // deliveryColumns is the webhook_deliveries half of the claiming query's
@@ -62,8 +66,8 @@ const deliveryColumns = `
 // CreateWebhookSubscription inserts a new webhook subscription.
 func CreateWebhookSubscription(ctx context.Context, sub *WebhookSubscription) error {
 	query := `
-		INSERT INTO webhook_subscriptions (target_url, event_types, signing_secret, active)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO webhook_subscriptions (target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, created_at, updated_at
 	`
 	eventTypesArray := pgtype.Array[pgtype.Text]{
@@ -74,7 +78,7 @@ func CreateWebhookSubscription(ctx context.Context, sub *WebhookSubscription) er
 		eventTypesArray.Elements[i] = pgtype.Text{String: et, Valid: true}
 	}
 
-	err := Pool.QueryRow(ctx, query, sub.TargetURL, eventTypesArray, sub.SigningSecret, sub.Active).Scan(
+	err := Pool.QueryRow(ctx, query, sub.TargetURL, eventTypesArray, sub.SigningSecret, sub.PreviousSigningSecret, sub.PreviousSecretExpires, sub.Active).Scan(
 		&sub.ID, &sub.CreatedAt, &sub.UpdatedAt,
 	)
 	if err != nil {
@@ -86,13 +90,15 @@ func CreateWebhookSubscription(ctx context.Context, sub *WebhookSubscription) er
 // GetWebhookSubscriptionByID retrieves a webhook subscription by ID.
 func GetWebhookSubscriptionByID(ctx context.Context, id uuid.UUID) (*WebhookSubscription, error) {
 	query := `
-		SELECT id, target_url, event_types, signing_secret, active, created_at, updated_at
+		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
 		FROM webhook_subscriptions WHERE id = $1
 	`
 	var sub WebhookSubscription
 	var eventTypesArray pgtype.Array[pgtype.Text]
+	var prevSecret *string
+	var prevExpires *time.Time
 	err := Pool.QueryRow(ctx, query, id).Scan(
-		&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
+		&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &prevSecret, &prevExpires, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -100,6 +106,8 @@ func GetWebhookSubscriptionByID(ctx context.Context, id uuid.UUID) (*WebhookSubs
 		}
 		return nil, fmt.Errorf("db: get webhook subscription: %w", err)
 	}
+	sub.PreviousSigningSecret = prevSecret
+	sub.PreviousSecretExpires = prevExpires
 	sub.EventTypes = textArrayToSlice(eventTypesArray)
 	return &sub, nil
 }
@@ -107,7 +115,7 @@ func GetWebhookSubscriptionByID(ctx context.Context, id uuid.UUID) (*WebhookSubs
 // ListActiveWebhookSubscriptionsForEvent retrieves all active subscriptions for a given event type.
 func ListActiveWebhookSubscriptionsForEvent(ctx context.Context, eventType string) ([]*WebhookSubscription, error) {
 	query := `
-		SELECT id, target_url, event_types, signing_secret, active, created_at, updated_at
+		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
 		FROM webhook_subscriptions
 		WHERE active = TRUE AND event_types @> ARRAY[$1]::text[]
 	`
@@ -122,7 +130,7 @@ func ListActiveWebhookSubscriptionsForEvent(ctx context.Context, eventType strin
 		var sub WebhookSubscription
 		var eventTypesArray pgtype.Array[pgtype.Text]
 		if err := rows.Scan(
-			&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
+			&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &sub.PreviousSigningSecret, &sub.PreviousSecretExpires, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("db: scan webhook subscription: %w", err)
 		}
@@ -138,7 +146,7 @@ func ListActiveWebhookSubscriptionsForEvent(ctx context.Context, eventType strin
 // ListAllWebhookSubscriptions retrieves all webhook subscriptions (for admin/management).
 func ListAllWebhookSubscriptions(ctx context.Context) ([]*WebhookSubscription, error) {
 	query := `
-		SELECT id, target_url, event_types, signing_secret, active, created_at, updated_at
+		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
 		FROM webhook_subscriptions
 		ORDER BY created_at DESC
 	`
@@ -153,7 +161,7 @@ func ListAllWebhookSubscriptions(ctx context.Context) ([]*WebhookSubscription, e
 		var sub WebhookSubscription
 		var eventTypesArray pgtype.Array[pgtype.Text]
 		if err := rows.Scan(
-			&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
+			&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &sub.PreviousSigningSecret, &sub.PreviousSecretExpires, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("db: scan webhook subscription: %w", err)
 		}
@@ -261,7 +269,7 @@ func ClaimPendingDeliveries(ctx context.Context, limit int, lockFor time.Duratio
 
 	query := `
 		WITH claimable AS (
-			SELECT wd.id, ws.target_url, ws.signing_secret
+			SELECT wd.id, ws.target_url, ws.signing_secret, ws.previous_signing_secret, ws.previous_secret_expires_at
 			FROM webhook_deliveries wd
 			JOIN webhook_subscriptions ws ON ws.id = wd.subscription_id
 			WHERE wd.status = 'pending'
@@ -277,7 +285,7 @@ func ClaimPendingDeliveries(ctx context.Context, limit int, lockFor time.Duratio
 		    updated_at = CURRENT_TIMESTAMP
 		FROM claimable c
 		WHERE wd.id = c.id
-		RETURNING ` + deliveryColumns + `, c.target_url, c.signing_secret
+		RETURNING ` + deliveryColumns + `, c.target_url, c.signing_secret, c.previous_signing_secret, c.previous_secret_expires_at
 	`
 
 	rows, err := Pool.Query(ctx, query, limit, lockFor.Seconds())
@@ -298,7 +306,7 @@ func scanWebhookDeliveries(rows pgx.Rows) ([]*WebhookDelivery, error) {
 			&d.ID, &d.SubscriptionID, &d.EventType, &d.EventID, &d.Payload,
 			&d.Attempts, &d.MaxAttempts, &d.NextAttemptAt, &d.LockedUntil,
 			&d.LastStatus, &d.LastResponse, &d.LastError, &d.Status,
-			&d.CreatedAt, &d.UpdatedAt, &d.EndpointURL, &d.EndpointSecret,
+			&d.CreatedAt, &d.UpdatedAt, &d.EndpointURL, &d.EndpointSecret, &d.EndpointPreviousSecret, &d.PreviousSecretExpires,
 		); err != nil {
 			return nil, fmt.Errorf("db: scan webhook delivery: %w", err)
 		}
@@ -382,4 +390,31 @@ func textArrayToSlice(arr pgtype.Array[pgtype.Text]) []string {
 		}
 	}
 	return result
+}
+
+// RotateWebhookSubscriptionSecret atomically swaps the active signing secret for a subscription
+// owned by userAddr. The previous secret remains valid until previous_secret_expires_at.
+func RotateWebhookSubscriptionSecret(ctx context.Context, id uuid.UUID, userAddr, newSecret string, overlap time.Duration) (*WebhookSubscription, error) {
+	query := `
+		UPDATE webhook_subscriptions
+		SET previous_signing_secret = signing_secret,
+		    signing_secret = $1,
+		    previous_secret_expires_at = CURRENT_TIMESTAMP + make_interval(secs => $2),
+		    updated_at = CURRENT_TIMESTAMP
+		WHERE id = $3 AND user_address = $4
+		RETURNING id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
+	`
+	var sub WebhookSubscription
+	var eventTypesArray pgtype.Array[pgtype.Text]
+	err := Pool.QueryRow(ctx, query, newSecret, overlap.Seconds(), id, userAddr).Scan(
+		&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &sub.PreviousSigningSecret, &sub.PreviousSecretExpires, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("db: rotate webhook signing secret: %w", err)
+	}
+	sub.EventTypes = textArrayToSlice(eventTypesArray)
+	return &sub, nil
 }
