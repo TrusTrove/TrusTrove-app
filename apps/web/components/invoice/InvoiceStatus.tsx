@@ -94,6 +94,8 @@ export function InvoiceStatus({ status }: InvoiceStatusProps) {
   );
 }
 
+export type InvoiceStatus = StatusType;
+
 export function InvoiceStatusBadge({ status }: InvoiceStatusProps) {
-  return <InvoiceStatus status={status} />;
+  return <InvoiceStatus status={status as StatusType} />;
 }
