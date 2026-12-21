@@ -410,6 +410,42 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  /invoices/aging:
+    get:
+      tags: [Invoices]
+      summary: Issuer receivables aging summary
+      description: |
+        Returns mutually exclusive aging buckets for an issuer's outstanding receivables.
+        Computed from a single database snapshot (one read) so bucket totals remain consistent.
+        Timezone: UTC. `as_of` defaults to current server UTC unix time.
+        Included statuses: Funded, Active, Confirmed (capital deployed / not yet returned).
+      security: []
+      parameters:
+        - name: issuer
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^G[A-Z2-7]{55}$"
+        - name: as_of
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          description: Unix timestamp (seconds, UTC) snapshot point. Defaults to now.
+      responses:
+        "200":
+          description: Aging summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceivablesAgingSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /invoices/{id}/status:
     patch:
       tags: [Invoices]
@@ -567,6 +603,106 @@ paths:
                     - $ref: "#/components/schemas/DailyPoolSnapshot"
         "400":
           $ref: "#/components/responses/BadRequest"
+
+  /pool/exposure/by-buyer:
+    get:
+      tags: [Pool]
+      summary: Active pool exposure by buyer
+      description: |
+        Aggregates active funded principal by buyer. Excludes repaid, refunded/cancelled,
+        and defaulted invoices; includes only currently funded capital (Funded, Active, Confirmed).
+        Share is reported in basis points of total active funded principal.
+      security: []
+      parameters:
+        - name: as_of
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          description: Unix timestamp (seconds, UTC) snapshot point. Defaults to now.
+      responses:
+        "200":
+          description: Buyer exposure summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolExposureByBuyerResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /pool/maturity-ladder:
+    get:
+      tags: [Pool]
+      summary: Pool maturity ladder
+      description: |
+        Aggregates active funded principal into maturity buckets by due date.
+        Computed from a single DB snapshot (UTC). Overdue includes invoices with due_date < as_of.
+        Included statuses: Funded, Active, Confirmed. Totals reconcile to current funded exposure.
+      security: []
+      parameters:
+        - name: as_of
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          description: Unix timestamp (seconds, UTC) snapshot point. Defaults to now.
+      responses:
+        "200":
+          description: Maturity ladder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolMaturityLadderResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /lp/{address}/cash-flow:
+    get:
+      tags: [Pool]
+      summary: LP cash-flow history
+      description: |
+        Paginated LP cash-flow events (deposits, withdrawals, yield distributions) for a position statement.
+        Ordered newest-first by (ledger_closed_at, id). Use `cursor` from `next_cursor` for stable pagination.
+        `transaction_ref` is the indexed on-chain event id; `ledger` is also provided.
+      security: []
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^G[A-Z2-7]{55}$"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Opaque cursor from previous response `next_cursor`.
+      responses:
+        "200":
+          description: LP cash-flow page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LPCashFlowResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /webhooks:
     post:
@@ -1116,3 +1252,111 @@ components:
         totalFunded:
           type: string
       required: [date, asset, utilizationRateBps, totalYieldDistributed, activeInvoiceCount, totalFunded]
+
+    ReceivablesAgingSummary:
+      type: object
+      properties:
+        issuer: { type: string }
+        as_of_unix: { type: integer, format: int64 }
+        timezone: { type: string, example: UTC }
+        status_filter:
+          type: array
+          items: { type: string }
+        total_invoice_count: { type: integer }
+        total_outstanding_face_value: { type: string }
+        total_outstanding_funded_amount: { type: string }
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgingBucket"
+      required: [issuer, as_of_unix, timezone, status_filter, total_invoice_count, total_outstanding_face_value, total_outstanding_funded_amount, buckets]
+
+    AgingBucket:
+      type: object
+      properties:
+        label: { type: string }
+        min_days: { type: integer }
+        max_days: { type: integer, nullable: true }
+        invoice_count: { type: integer }
+        outstanding_face_value: { type: string }
+        outstanding_funded_amount: { type: string }
+      required: [label, min_days, invoice_count, outstanding_face_value, outstanding_funded_amount]
+
+    PoolExposureByBuyerResponse:
+      type: object
+      properties:
+        as_of_unix: { type: integer, format: int64 }
+        timezone: { type: string, example: UTC }
+        status_filter:
+          type: array
+          items: { type: string }
+        total_funded_principal: { type: string }
+        total_invoice_count: { type: integer }
+        buyers:
+          type: array
+          items:
+            $ref: "#/components/schemas/BuyerExposure"
+      required: [as_of_unix, timezone, status_filter, total_funded_principal, total_invoice_count, buyers]
+
+    BuyerExposure:
+      type: object
+      properties:
+        buyer: { type: string }
+        active_funded_principal: { type: string }
+        invoice_count: { type: integer }
+        share_bps: { type: integer, description: "Share of total active funded principal in basis points." }
+      required: [buyer, active_funded_principal, invoice_count, share_bps]
+
+    PoolMaturityLadderResponse:
+      type: object
+      properties:
+        as_of_unix: { type: integer, format: int64 }
+        timezone: { type: string, example: UTC }
+        status_filter:
+          type: array
+          items: { type: string }
+        total_active_funded_principal: { type: string }
+        total_invoice_count: { type: integer }
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/MaturityBucket"
+      required: [as_of_unix, timezone, status_filter, total_active_funded_principal, total_invoice_count, buckets]
+
+    MaturityBucket:
+      type: object
+      properties:
+        label: { type: string }
+        min_days_from_now: { type: integer, nullable: true }
+        max_days_from_now: { type: integer, nullable: true }
+        invoice_count: { type: integer }
+        outstanding_funded_amount: { type: string }
+      required: [label, invoice_count, outstanding_funded_amount]
+
+    LPCashFlowResponse:
+      type: object
+      properties:
+        address: { type: string }
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/LPCashFlowEvent"
+        limit: { type: integer }
+        next_cursor: { type: string, nullable: true }
+      required: [address, data, limit, next_cursor]
+
+    LPCashFlowEvent:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        event_id: { type: string }
+        event_type: { type: string, enum: [lp_deposited, lp_withdrawn, repayment_received, yield_distribution] }
+        amount: { type: string }
+        shares: { type: string }
+        yield_amount: { type: string }
+        ledger: { type: integer }
+        ledger_closed_at: { type: integer, format: int64 }
+        transaction_ref: { type: string, description: "Indexed event id; stable transaction/event reference." }
+        asset: { type: string, description: "Asset identifier when present in event payload; may be empty." }
+        contract_id: { type: string }
+      required: [id, event_id, event_type, ledger, ledger_closed_at, transaction_ref, contract_id]

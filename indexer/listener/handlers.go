@@ -461,6 +461,15 @@ func (l *EventListener) handlePoolYieldDistributed(event SorobanEvent, logData m
 	amount, yieldAmount := parseU128Pair(val)
 	logData["amount"] = amount
 	logData["yield_amount"] = yieldAmount
+	// If a future/event variant includes the LP account in topic[2], capture it.
+	if len(event.Topic) >= 3 {
+		var addrVal xdr.ScVal
+		if err := xdr.SafeUnmarshalBase64(event.Topic[2], &addrVal); err == nil {
+			if addr := xdrutil.ParseAddress(addrVal); addr != "" {
+				logData["account"] = addr
+			}
+		}
+	}
 	slog.Info("Indexed event: PoolYieldDistributed", "amount", amount, "yield", yieldAmount)
 	return nil
 }

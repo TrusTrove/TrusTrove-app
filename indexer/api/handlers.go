@@ -47,6 +47,10 @@ type APIHandler struct {
 	getInvoiceIDsByDocumentHashFn func(context.Context, string) ([]string, error)
 	getPartyHistoryFn             func(context.Context, string, int64) (*db.PartyHistory, error)
 	exportInvoicesForIssuerFn     func(context.Context, string, string, string) ([]*db.DbInvoice, error)
+	getIssuerAgingFn              func(context.Context, string, int64) (*db.ReceivablesAgingSummary, error)
+	getPoolExposureByBuyerFn      func(context.Context, int64) (*db.BuyerExposureResponse, error)
+	getPoolMaturityLadderFn       func(context.Context, int64) (*db.MaturityLadderResponse, error)
+	getLPCashFlowFn               func(context.Context, string, *db.LPCashFlowCursor, int) (*db.LPCashFlowResponse, error)
 	readContractFn                func(ctx context.Context, rpcURL string, contractID string, method string, args []xdr.ScVal, serverKP *keypair.Full) (xdr.ScVal, error)
 }
 
@@ -82,7 +86,19 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 			return db.GetPartyHistory(ctx, db.Pool, address, now)
 		},
 		exportInvoicesForIssuerFn: exportInvoicesForIssuerFn,
-		readContractFn:            soroban.ReadContract,
+		getIssuerAgingFn: func(ctx context.Context, issuer string, asOf int64) (*db.ReceivablesAgingSummary, error) {
+			return db.GetIssuerReceivablesAging(ctx, db.Pool, issuer, asOf)
+		},
+		getPoolExposureByBuyerFn: func(ctx context.Context, asOf int64) (*db.BuyerExposureResponse, error) {
+			return db.GetPoolExposureByBuyer(ctx, db.Pool, asOf)
+		},
+		getPoolMaturityLadderFn: func(ctx context.Context, asOf int64) (*db.MaturityLadderResponse, error) {
+			return db.GetPoolMaturityLadder(ctx, db.Pool, asOf)
+		},
+		getLPCashFlowFn: func(ctx context.Context, address string, after *db.LPCashFlowCursor, limit int) (*db.LPCashFlowResponse, error) {
+			return db.GetLPCashFlow(ctx, db.Pool, address, after, limit)
+		},
+		readContractFn: soroban.ReadContract,
 	}, nil
 }
 
