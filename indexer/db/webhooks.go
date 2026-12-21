@@ -392,6 +392,131 @@ func textArrayToSlice(arr pgtype.Array[pgtype.Text]) []string {
 	return result
 }
 
+// WebhookAuditLog records an owner-visible webhook mutation without secrets.
+type WebhookAuditLog struct {
+	ID             int64     `json:"id"`
+	SubscriptionID uuid.UUID `json:"subscription_id"`
+	Actor          string    `json:"action"`
+	Action         string    `json:"action"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// CreateWebhookAuditLog records a webhook mutation. q allows callers to keep
+// the audit row in the same transaction as the mutation.
+func CreateWebhookAuditLog(ctx context.Context, q Querier, subscriptionID uuid.UUID, actor, action string) error {
+	if q == nil {
+		return nil
+	}
+	_, err := q.Exec(ctx, `
+		INSERT INTO webhook_audit_logs (subscription_id, actor, action)
+		VALUES ($1, $2, $3)
+	`, subscriptionID, actor, action)
+	if err != nil {
+		return fmt.Errorf("db: create webhook audit log: %w", err)
+	}
+	return nil
+}
+
+// ListWebhookAuditLogs returns audit records for one owner-scoped subscription.
+// The boolean is false when the subscription does not exist or belongs to another user.
+func ListWebhookAuditLogs(ctx context.Context, subscriptionID uuid.UUID, userAddr string, limit int) ([]*WebhookAuditLog, bool, error) {
+	var exists bool
+	if err := Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM webhook_subscriptions WHERE id = $1 AND user_address = $2
+		)
+	`, subscriptionID, userAddr).Scan(&exists); err != nil {
+		return nil, false, fmt.Errorf("db: list webhook audit logs existence: %w", err)
+	}
+	if !exists {
+		return nil, false, nil
+	}
+
+	rows, err := Pool.Query(ctx, `
+		SELECT id, subscription_id, actor, action, created_at
+		FROM webhook_audit_logs
+		WHERE subscription_id = $1
+		ORDER BY created_at DESC, id DESC
+		LIMIT $2
+	`, subscriptionID, limit)
+	if err != nil {
+		return nil, true, fmt.Errorf("db: list webhook audit logs: %w", err)
+	}
+	defer rows.Close()
+
+	logs := []*WebhookAuditLog{}
+	for rows.Next() {
+		var l WebhookAuditLog
+		if err := rows.Scan(&l.ID, &l.SubscriptionID, &l.Actor, &l.Action, &l.CreatedAt); err != nil {
+			return nil, true, fmt.Errorf("db: scan webhook audit log: %w", err)
+		}
+		logs = append(logs, &l)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true, fmt.Errorf("db: iterate webhook audit logs: %w", err)
+	}
+	return logs, true, nil
+}
+
+// RequeueWebhookDelivery atomically requeues one dead-lettered delivery for an
+// owned subscription. It prevents duplicate in-flight/pending work by only
+// allowing rows that are dead-lettered and not already requeued.
+func RequeueWebhookDelivery(ctx context.Context, deliveryID int64, subscriptionID uuid.UUID, userAddr string) (*WebhookDelivery, bool, error) {
+	tx, err := Pool.Begin(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("db: begin requeue webhook delivery: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var owner string
+	if err := tx.QueryRow(ctx, `SELECT user_address FROM webhook_subscriptions WHERE id = $1`, subscriptionID).Scan(&owner); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("db: requeue webhook delivery owner: %w", err)
+	}
+	if owner != userAddr {
+		return nil, false, nil
+	}
+
+	query := `
+		UPDATE webhook_deliveries
+		SET status = 'pending',
+			next_attempt_at = CURRENT_TIMESTAMP,
+			last_error = NULL,
+			locked_until = NULL,
+			requeued_at = CURRENT_TIMESTAMP,
+			updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1 AND subscription_id = $2
+		  AND status = 'dead_letter'
+		  AND requeued_at IS NULL
+		RETURNING id, subscription_id, event_type, event_id, payload, attempts, max_attempts,
+		          next_attempt_at, locked_until, last_status, last_response, last_error, status,
+		          created_at, updated_at
+	`
+	var d WebhookDelivery
+	err = tx.QueryRow(ctx, query, deliveryID, subscriptionID).Scan(
+		&d.ID, &d.SubscriptionID, &d.EventType, &d.EventID, &d.Payload,
+		&d.Attempts, &d.MaxAttempts, &d.NextAttemptAt, &d.LockedUntil,
+		&d.LastStatus, &d.LastResponse, &d.LastError, &d.Status,
+		&d.CreatedAt, &d.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, nil
+		}
+		return nil, true, fmt.Errorf("db: requeue webhook delivery: %w", err)
+	}
+
+	if err := CreateWebhookAuditLog(ctx, tx, subscriptionID, userAddr, "webhook.delivery_requeued"); err != nil {
+		return nil, true, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, true, fmt.Errorf("db: commit requeue webhook delivery: %w", err)
+	}
+	return &d, true, nil
+}
+
 // RotateWebhookSubscriptionSecret atomically swaps the active signing secret for a subscription
 // owned by userAddr. The previous secret remains valid until previous_secret_expires_at.
 func RotateWebhookSubscriptionSecret(ctx context.Context, id uuid.UUID, userAddr, newSecret string, overlap time.Duration) (*WebhookSubscription, error) {

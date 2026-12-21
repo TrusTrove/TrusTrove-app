@@ -790,6 +790,130 @@ paths:
           $ref: "#/components/responses/NotFound"
         '429':
           $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/audit:
+    get:
+      tags: [Webhooks]
+      summary: List webhook audit records
+      description: >-
+        Returns owner-scoped audit records for webhook changes (create, delete,
+        secret rotation, test delivery queue, manual retry). Records include
+        actor, action, subscription ID, and timestamp only; no secrets or payloads.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        '200':
+          description: Audit records for the subscription
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WebhookAuditLog"
+                required: [data]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/test:
+    post:
+      tags: [Webhooks]
+      summary: Queue a webhook test delivery
+      description: >-
+        Queues a signed `webhook.test` event for the owned subscription. The
+        delivery is recorded like any other webhook delivery and does not mutate
+        invoice state.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Test delivery queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription_id: { type: string, format: uuid }
+                  event_type: { type: string }
+                  event_id: { type: string }
+                  status: { type: string }
+                required: [subscription_id, event_type, event_id, status]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/deliveries/{deliveryId}/retry:
+    post:
+      tags: [Webhooks]
+      summary: Retry a dead-lettered webhook delivery
+      description: >-
+        Requeues one dead-lettered delivery for an owned subscription. Only
+        dead-lettered deliveries that have not already been manually requeued
+        can be retried; duplicate or in-flight attempts are prevented.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: deliveryId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '202':
+          description: Delivery requeued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer, format: int64 }
+                  subscription_id: { type: string, format: uuid }
+                  status: { type: string }
+                  next_attempt_at: { type: string, format: date-time }
+                  requeued: { type: boolean }
+                required: [id, subscription_id, status, next_attempt_at, requeued]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '409':
+          description: Delivery not dead-lettered or already requeued
+        '429':
+          $ref: "#/components/responses/RateLimited"
   /webhooks/{id}/rotate-secret:
     post:
       tags: [Webhooks]
@@ -966,6 +1090,27 @@ components:
         - next_attempt_at
         - created_at
         - updated_at
+
+    WebhookAuditLog:
+      type: object
+      description: >-
+        Audit record for a webhook mutation. Contains no secret values or payloads.
+      properties:
+        id:
+          type: integer
+          format: int64
+        subscription_id:
+          type: string
+          format: uuid
+        actor:
+          type: string
+        action:
+          type: string
+          enum: [webhook.created, webhook.deleted, webhook.secret_rotated, webhook.test_queued, webhook.delivery_requeued]
+        created_at:
+          type: string
+          format: date-time
+      required: [id, subscription_id, actor, action, created_at]
 
     CreateInvoiceRequest:
       type: object

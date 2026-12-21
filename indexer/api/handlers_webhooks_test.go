@@ -1,6 +1,7 @@
 package api
 
 import (
+	"trusttrove/indexer/db"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -221,6 +222,158 @@ func TestHandleGetWebhookDeliveries_RedactsDestinationSecrets(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("response leaks %q: %s", forbidden, body)
 		}
+	}
+}
+
+func TestHandleGetWebhookAuditLogs(t *testing.T) {
+	h := newTestHandler(t)
+	orig := getWebhookAuditLogs
+	defer func() { getWebhookAuditLogs = orig }()
+	id := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	getWebhookAuditLogs = func(ctx context.Context, gotID uuid.UUID, userAddr string, limit int) ([]*db.WebhookAuditLog, bool, error) {
+		if gotID != id || userAddr != "GADDR..." || limit != 5 {
+			return nil, false, nil
+		}
+		return []*db.WebhookAuditLog{{ID: 1, SubscriptionID: id, Actor: userAddr, Action: "webhook.created", CreatedAt: time.Now()}}, true, nil
+	}
+
+	tests := []struct {
+		name       string
+		id         string
+		query      string
+		withAddr   bool
+		wantStatus int
+	}{
+		{"missing address", id.String(), "?limit=5", false, http.StatusUnauthorized},
+		{"invalid id", "abc", "", true, http.StatusBadRequest},
+		{"invalid limit", id.String(), "?limit=0", true, http.StatusBadRequest},
+		{"not found", "00000000-0000-0000-0000-000000000099", "?limit=5", true, http.StatusNotFound},
+		{"ok", id.String(), "?limit=5", true, http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/webhooks/"+tt.id+"/audit"+tt.query, nil)
+			if tt.withAddr {
+				req = req.WithContext(WithUserAddress(req.Context(), "GADDR..."))
+			}
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", tt.id)
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			w := httptest.NewRecorder()
+			h.HandleGetWebhookAuditLogs(w, req)
+			if w.Code != tt.wantStatus {
+				t.Fatalf("got %d want %d body=%s", w.Code, tt.wantStatus, w.Body.String())
+			}
+			if tt.wantStatus == http.StatusOK && (strings.Contains(w.Body.String(), "signing_secret") || strings.Contains(w.Body.String(), "payload")) {
+				t.Fatalf("audit response leaks secret/payload: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandleRetryWebhookDelivery(t *testing.T) {
+	h := newTestHandler(t)
+	orig := requeueWebhookDeliveryFn
+	defer func() { requeueWebhookDeliveryFn = orig }()
+	id := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	requeueWebhookDeliveryFn = func(ctx context.Context, deliveryID int64, subscriptionID uuid.UUID, userAddr string) (*db.WebhookDelivery, bool, error) {
+		if subscriptionID != id || userAddr != "GADDR..." {
+			return nil, false, nil
+		}
+		if deliveryID == 7 {
+			return &db.WebhookDelivery{ID: 7, SubscriptionID: id, Status: "pending", NextAttemptAt: time.Now()}, true, nil
+		}
+		if deliveryID == 8 {
+			return nil, true, nil // not requeueable
+		}
+		return nil, false, nil
+	}
+
+	tests := []struct {
+		name       string
+		deliveryID string
+		withAddr   bool
+		wantStatus int
+	}{
+		{"missing address", "7", false, http.StatusUnauthorized},
+		{"invalid delivery id", "abc", true, http.StatusBadRequest},
+		{"not found sub", "7", true, http.StatusNotFound},
+		{"not requeueable", "8", true, http.StatusConflict},
+		{"ok", "7", true, http.StatusAccepted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			subID := id.String()
+			if tt.name == "not found sub" {
+				subID = "00000000-0000-0000-0000-000000000099"
+			}
+			req := httptest.NewRequest(http.MethodPost, "/webhooks/"+subID+"/deliveries/"+tt.deliveryID+"/retry", nil)
+			if tt.withAddr {
+				req = req.WithContext(WithUserAddress(req.Context(), "GADDR..."))
+			}
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", subID)
+			rctx.URLParams.Add("deliveryId", tt.deliveryID)
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			w := httptest.NewRecorder()
+			h.HandleRetryWebhookDelivery(w, req)
+			if w.Code != tt.wantStatus {
+				t.Fatalf("got %d want %d body=%s", w.Code, tt.wantStatus, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandleTestWebhook(t *testing.T) {
+	h := newTestHandler(t)
+	origSub := getWebhookSubByOwner
+	origCreate := createTestWebhookDeliveryFn
+	defer func() { getWebhookSubByOwner = origSub; createTestWebhookDeliveryFn = origCreate }()
+	id := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	getWebhookSubByOwner = func(ctx context.Context, gotID uuid.UUID, userAddr string) (*db.WebhookSubscription, bool, error) {
+		if gotID == id && userAddr == "GADDR..." {
+			return &db.WebhookSubscription{ID: id, Active: true}, true, nil
+		}
+		return nil, false, nil
+	}
+	var created bool
+	createTestWebhookDeliveryFn = func(ctx context.Context, subscriptionID uuid.UUID, eventType, eventID string, payload []byte) error {
+		created = true
+		if eventType != "webhook.test" || subscriptionID != id || len(payload) == 0 {
+			t.Fatalf("unexpected test delivery args")
+		}
+		return nil
+	}
+
+	tests := []struct {
+		name       string
+		id         string
+		withAddr   bool
+		wantStatus int
+	}{
+		{"missing address", id.String(), false, http.StatusUnauthorized},
+		{"invalid id", "bad", true, http.StatusBadRequest},
+		{"not found", "00000000-0000-0000-0000-000000000099", true, http.StatusNotFound},
+		{"ok", id.String(), true, http.StatusAccepted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/webhooks/"+tt.id+"/test", nil)
+			if tt.withAddr {
+				req = req.WithContext(WithUserAddress(req.Context(), "GADDR..."))
+			}
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", tt.id)
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+			w := httptest.NewRecorder()
+			h.HandleTestWebhook(w, req)
+			if w.Code != tt.wantStatus {
+				t.Fatalf("got %d want %d body=%s", w.Code, tt.wantStatus, w.Body.String())
+			}
+		})
+	}
+	if !created {
+		t.Fatalf("expected test delivery to be created")
 	}
 }
 
