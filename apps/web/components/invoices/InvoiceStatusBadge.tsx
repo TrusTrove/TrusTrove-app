@@ -2,7 +2,6 @@ import React from 'react';
 import { InvoiceStatusBadge as CanonicalInvoiceStatusBadge } from '@/components/invoice/InvoiceStatus';
 import type { InvoiceStatus } from '@/types';
 
-
 export type InvoiceStatus = 'Created' | 'Listed' | 'Funded' | 'Active' | 'Confirmed' | 'Repaid' | 'Defaulted' | 'Expired' | string;
 export interface InvoiceStatusBadgeProps {
   status: InvoiceStatus;
