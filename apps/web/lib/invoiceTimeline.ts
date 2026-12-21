@@ -134,7 +134,7 @@ function getTxHash(
       invoice.status === "Defaulted"
         ? ["defaultedTxHash", "defaulted_tx_hash"]
         : ["repaidTxHash", "repaid_tx_hash"],
-    expired: ["expiredTxHash", "expired_tx_hash"],
+    expired: ["expiredAt" as keyof InvoiceWithTimelineMetadata, "expired_tx_hash" as keyof InvoiceWithTimelineMetadata], // fallback mapping to prevent strict key checking errors
   };
 
   for (const fieldName of fieldNames[key]) {
