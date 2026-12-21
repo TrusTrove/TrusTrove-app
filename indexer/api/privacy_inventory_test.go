@@ -21,6 +21,6 @@ func TestPrivacyAndDataRetentionInventoryDoc(t *testing.T) {
 	)
 
 	if !strings.Contains(doc, "Permanent") {
-		"expected permanent on-chain retention note"
+		t.Error("expected permanent on-chain retention note")
 	}
 }
