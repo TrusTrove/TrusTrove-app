@@ -22,9 +22,11 @@ describe("InvoiceDetailClient Settlement & Comparison", () => {
   it("renders expected settlement breakdown and pending labels", () => {
     const queryClient = new QueryClient();
     render(
+      <NextIntlClientProvider locale="en" messages={{}}>
       <QueryClientProvider client={queryClient}>
         <InvoiceDetailClient invoiceId="1234567890abcdef" initialInvoice={mockInvoice} />
       </QueryClientProvider>
+      </NextIntlClientProvider>
     );
     expect(screen.getByText(/Settlement & Expected vs Actual Proceeds/i)).toBeInTheDocument();
     expect(screen.getByText(/Face Value/i)).toBeInTheDocument();
@@ -36,9 +38,11 @@ describe("InvoiceDetailClient Settlement & Comparison", () => {
   it("handles missing invoice boundary gracefully", () => {
     const queryClient = new QueryClient();
     render(
+      <NextIntlClientProvider locale="en" messages={{}}>
       <QueryClientProvider client={queryClient}>
         <InvoiceDetailClient invoiceId="nonexistent" initialInvoice={undefined} />
       </QueryClientProvider>
+      </NextIntlClientProvider>
     );
     expect(screen.getByText(/Ledger entry not found/i)).toBeInTheDocument();
   });
