@@ -31,6 +31,11 @@ tags:
 security:
   - bearerAuth: []
 
+deprecationPolicy:
+  description: |
+    API deprecation policy:
+    When fields or routes are deprecated, the API issues standard `Deprecation` (value: `true`) and `Sunset` (HTTP date) response headers.
+
 paths:
   /health:
     get:
@@ -64,6 +69,48 @@ paths:
                   value:
                     status: degraded
                     error: listener or database unavailable
+
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness check with ledger lag evaluation
+      description: Evaluates configurable maximum ledger lag and returns unavailable after a sustained breach. Liveness (/health) remains independent.
+      security: []
+      responses:
+        "200":
+          description: Indexer is ready and within allowed lag
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  lag:
+                    type: integer
+                  latest_indexed:
+                    type: integer
+                  latest_chain:
+                    type: integer
+        "503":
+          description: Indexer lag exceeds maximum allowed threshold over sustained duration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  error:
+                    type: string
+                  lag:
+                    type: integer
+                  max_lag:
+                    type: integer
+                  latest_indexed:
+                    type: integer
+                  latest_chain:
+                    type: integer
 
   /auth:
     get:
