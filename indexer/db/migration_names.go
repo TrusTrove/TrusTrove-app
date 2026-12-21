@@ -29,9 +29,7 @@ var migrationLookalikePattern = regexp.MustCompile(`^\d+_`)
 // tracked in #880; its fix deletes or renumbers one of the two files, at which
 // point TestMigrationsDir_KnownDuplicatesStillPresent fails until this entry
 // is removed (#913). Do not add entries: renumber the newer migration instead.
-var knownDuplicateMigrations = map[string][]string{
-	"009": {"009_add_webhook_subscriptions.sql", "009_webhooks.sql"},
-}
+var knownDuplicateMigrations = map[string][]string{}
 
 // validateMigrationNames selects the migration files from a directory listing
 // and checks that every one is named NNN_description.sql and that no two
