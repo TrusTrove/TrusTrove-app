@@ -37,6 +37,7 @@ const STEP_ICONS: Record<
   issuerConfirmed: PackageCheck,
   buyerConfirmed: ShieldCheck,
   settled: CheckCircle2,
+  expired: Clock3,
 };
 
 export function InvoiceStatusTimeline({ invoice }: InvoiceStatusTimelineProps) {
