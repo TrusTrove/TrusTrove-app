@@ -3,33 +3,39 @@ package db
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func (q *Queries) Ping(ctx context.Context) error {
-	if q == nil || q.db == nil {
-		return nil
-	}
-	return q.db.Ping(ctx)
+type Client struct {
+	Pool *pgxpool.Pool
 }
 
-func (q *Queries) GetLastProcessedLedger(ctx context.Context) (uint64, error) {
-	if q == nil || q.db == nil {
+func (db *Client) Ping(ctx context.Context) error {
+	if db == nil || db.Pool == nil {
+		return nil
+	}
+	return db.Pool.Ping(ctx)
+}
+
+func (db *Client) GetLastProcessedLedger(ctx context.Context) (uint64, error) {
+	if db == nil || db.Pool == nil {
 		return 0, nil
 	}
 	var ledger uint64
-	err := q.db.QueryRow(ctx, "SELECT COALESCE(MAX(ledger), 0) FROM indexer_state").Scan(&ledger)
+	err := db.Pool.QueryRow(ctx, "SELECT COALESCE(MAX(ledger), 0) FROM indexer_state").Scan(&ledger)
 	if err != nil {
 		return 0, err
 	}
 	return ledger, nil
 }
 
-func (q *Queries) GetQueueAgeSeconds(ctx context.Context) (int64, error) {
-	if q == nil || q.db == nil {
+func (db *Client) GetQueueAgeSeconds(ctx context.Context) (int64, error) {
+	if db == nil || db.Pool == nil {
 		return 0, nil
 	}
 	var maxTime time.Time
-	err := q.db.QueryRow(ctx, "SELECT COALESCE(MAX(created_at), NOW()) FROM event_queue").Scan(&maxTime)
+	err := db.Pool.QueryRow(ctx, "SELECT COALESCE(MAX(created_at), NOW()) FROM event_queue").Scan(&maxTime)
 	if err != nil {
 		return 0, err
 	}

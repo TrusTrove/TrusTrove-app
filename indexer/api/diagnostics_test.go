@@ -36,7 +36,6 @@ func TestHandleDiagnostics_SuccessWithKey(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/diagnostics", nil)
-	rereq := req.WithContext(req.Context())
 	req.Header.Set("X-Operator-Key", "secret-operator-key")
 	rec := httptest.NewRecorder()
 
