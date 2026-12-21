@@ -24,12 +24,7 @@ var migrationNamePattern = regexp.MustCompile(`^(\d{3})_[a-z0-9_]+\.sql$`)
 // .gitkeep) are ignored.
 var migrationLookalikePattern = regexp.MustCompile(`^\d+_`)
 
-// knownDuplicateMigrations lists the only duplicate numbers tolerated, each
-// with the exact set of files allowed to share it. 009 is the collision
-// tracked in #880; its fix deletes or renumbers one of the two files, at which
-// point TestMigrationsDir_KnownDuplicatesStillPresent fails until this entry
-// is removed (#913). Do not add entries: renumber the newer migration instead.
-var knownDuplicateMigrations = map[string][]string{}
+// knownDuplicateMigrations is no longer used since 009 has been cleaned up.
 
 // validateMigrationNames selects the migration files from a directory listing
 // and checks that every one is named NNN_description.sql and that no two
@@ -64,7 +59,7 @@ func validateMigrationNames(names []string) ([]string, error) {
 	sort.Strings(numbers)
 	for _, number := range numbers {
 		files := byNumber[number]
-		if len(files) < 2 || isKnownDuplicate(number, files) {
+		if len(files) < 2 {
 			continue
 		}
 		sort.Strings(files)
@@ -81,24 +76,7 @@ func validateMigrationNames(names []string) ([]string, error) {
 	return migrations, nil
 }
 
-// isKnownDuplicate reports whether files is exactly the allowlisted set for
-// number; a third file with the same number is still rejected.
-func isKnownDuplicate(number string, files []string) bool {
-	allowed, ok := knownDuplicateMigrations[number]
-	if !ok || len(allowed) != len(files) {
-		return false
-	}
-	got := append([]string(nil), files...)
-	want := append([]string(nil), allowed...)
-	sort.Strings(got)
-	sort.Strings(want)
-	for i := range got {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
-}
+
 
 // checkMigrationSequence checks that the migration numbers of validated
 // filenames run 001, 002, ... with no gaps. It is enforced by the repository
