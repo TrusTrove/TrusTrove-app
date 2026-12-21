@@ -88,8 +88,8 @@ func (d *Dispatcher) EnqueueDeliveries(ctx context.Context, q db.Querier, eventT
 	}
 
 	for _, sub := range subs {
-		if err := db.CreateWebhookDelivery(ctx, q, sub.ID, string(envelope.EventType), envelope.EventID, envelopeBytes); err != nil {
-			return fmt.Errorf("webhook: create delivery for subscription %s: %w", sub.ID, err)
+		if err := db.EnqueueWebhookDelivery(ctx, q, sub.ID, string(envelope.EventType), envelope.EventID, envelopeBytes, envelope.SchemaVersion, sub.TargetURL, sub.SigningSecret); err != nil {
+			return fmt.Errorf("webhook: enqueue delivery for subscription %s: %w", sub.ID, err)
 		}
 	}
 	return nil
