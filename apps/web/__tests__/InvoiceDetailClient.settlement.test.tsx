@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import InvoiceDetailClient from "../app/invoice/[invoiceId]/InvoiceDetailClient";
 
 describe("InvoiceDetailClient Settlement & Comparison", () => {
@@ -19,7 +20,12 @@ describe("InvoiceDetailClient Settlement & Comparison", () => {
   };
 
   it("renders expected settlement breakdown and pending labels", () => {
-    render(<InvoiceDetailClient invoiceId="1234567890abcdef" initialInvoice={mockInvoice} />);
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <InvoiceDetailClient invoiceId="1234567890abcdef" initialInvoice={mockInvoice} />
+      </QueryClientProvider>
+    );
     expect(screen.getByText(/Settlement & Expected vs Actual Proceeds/i)).toBeInTheDocument();
     expect(screen.getByText(/Face Value/i)).toBeInTheDocument();
     expect(screen.getByText(/Advance Amount/i)).toBeInTheDocument();
@@ -28,7 +34,12 @@ describe("InvoiceDetailClient Settlement & Comparison", () => {
   });
 
   it("handles missing invoice boundary gracefully", () => {
-    render(<InvoiceDetailClient invoiceId="nonexistent" initialInvoice={undefined} />);
+    const queryClient = new QueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <InvoiceDetailClient invoiceId="nonexistent" initialInvoice={undefined} />
+      </QueryClientProvider>
+    );
     expect(screen.getByText(/Ledger entry not found/i)).toBeInTheDocument();
   });
 });
