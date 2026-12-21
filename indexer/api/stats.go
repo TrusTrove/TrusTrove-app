@@ -20,6 +20,5 @@ func (h *APIHandler) HandleStats(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":"permission boundary exceeded"}`))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{}
-	)
+	writeJSON(w, http.StatusOK, map[string]interface{}{})
 }
