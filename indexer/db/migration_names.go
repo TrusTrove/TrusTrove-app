@@ -24,7 +24,7 @@ var migrationNamePattern = regexp.MustCompile(`^(\d{3})_[a-z0-9_]+\.sql$`)
 // .gitkeep) are ignored.
 var migrationLookalikePattern = regexp.MustCompile(`^\d+_`)
 
-// knownDuplicateMigrations is no longer used since 009 has been cleaned up.
+
 
 // validateMigrationNames selects the migration files from a directory listing
 // and checks that every one is named NNN_description.sql and that no two
