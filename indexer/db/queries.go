@@ -394,7 +394,11 @@ func UpdatePoolStats(ctx context.Context, stats *DbPoolStats) error {
 	if err != nil {
 		return fmt.Errorf("queries: update pool stats: %w", err)
 	}
-	return insertPoolSnapshotHistory(ctx, stats)
+	if err := insertPoolSnapshotHistory(ctx, stats); err != nil {
+		return err
+	}
+	// Deterministic daily snapshot (UTC) from latest known state; reruns overwrite same day/asset.
+	return UpsertDailyPoolSnapshots(ctx, Pool, time.Now().UTC())
 }
 
 type DbPoolSnapshotHistory struct {
@@ -517,21 +521,55 @@ func GetPoolSnapshotHistory(ctx context.Context, limit int) ([]*DbPoolSnapshotHi
 }
 
 func LogEvent(ctx context.Context, q Querier, eventID, contractID string, ledger int32, ledgerClosedAt int64, eventType string, data interface{}) error {
+	return LogEventWithTxHash(ctx, q, eventID, "", contractID, ledger, ledgerClosedAt, eventType, data)
+}
+
+func LogEventWithTxHash(ctx context.Context, q Querier, eventID, txHash, contractID string, ledger int32, ledgerClosedAt int64, eventType string, data interface{}) error {
 	dataBytes, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("queries: log event: marshal data: %w", err)
 	}
 
 	query := `
-		INSERT INTO events_log (event_id, contract_id, ledger, ledger_closed_at, event_type, data)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (event_id) DO NOTHING
+		INSERT INTO events_log (event_id, tx_hash, contract_id, ledger, ledger_closed_at, event_type, data)
+		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7)
+		ON CONFLICT (event_id) DO UPDATE
+		SET tx_hash = COALESCE(events_log.tx_hash, EXCLUDED.tx_hash)
 	`
-	_, err = q.Exec(ctx, query, eventID, contractID, ledger, ledgerClosedAt, eventType, dataBytes)
+	_, err = q.Exec(ctx, query, eventID, txHash, contractID, ledger, ledgerClosedAt, eventType, dataBytes)
 	if err != nil {
 		return fmt.Errorf("queries: log event: %w", err)
 	}
 	return nil
+}
+
+func GetEventsByTxHash(ctx context.Context, txHash string) ([]*EventLog, error) {
+	const query = `
+		SELECT e.id, e.event_id, COALESCE(e.tx_hash, ''), e.contract_id, e.ledger, e.ledger_closed_at,
+		       e.event_type, e.data, COALESCE(i.issuer, '')
+		FROM events_log e
+		LEFT JOIN invoices i ON i.id = e.data ->> 'invoice_id'
+		WHERE e.tx_hash = $1
+		ORDER BY e.ledger ASC, e.id ASC
+	`
+	rows, err := Pool.Query(ctx, query, txHash)
+	if err != nil {
+		return nil, fmt.Errorf("queries: get events by tx hash: %w", err)
+	}
+	defer rows.Close()
+
+	var events []*EventLog
+	for rows.Next() {
+		var ev EventLog
+		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.TxHash, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
+			return nil, fmt.Errorf("queries: scan event by tx hash: %w", err)
+		}
+		events = append(events, &ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queries: iterate events by tx hash: %w", err)
+	}
+	return events, nil
 }
 
 // AreEventsProcessed returns the event IDs from ids that have already been
@@ -572,6 +610,7 @@ func IsEventProcessed(ctx context.Context, id string) (bool, error) {
 type EventLog struct {
 	ID             int             `json:"id"`
 	EventID        string          `json:"event_id"`
+	TxHash         string          `json:"tx_hash,omitempty"`
 	ContractID     string          `json:"contract_id"`
 	Ledger         int32           `json:"ledger"`
 	LedgerClosedAt int64           `json:"ledger_closed_at"`
@@ -667,7 +706,7 @@ func GetRecentEvents(ctx context.Context, limit int, issuer string) ([]*EventLog
 // after the given cursor. nextCursor is empty when there are no further rows.
 func GetRecentEventsPage(ctx context.Context, limit int, issuer string, after *EventCursor) ([]*EventLog, string, error) {
 	const selectColumns = `
-		SELECT e.id, e.event_id, e.contract_id, e.ledger, e.ledger_closed_at,
+		SELECT e.id, e.event_id, COALESCE(e.tx_hash,''), e.contract_id, e.ledger, e.ledger_closed_at,
 		       e.event_type, e.data, COALESCE(i.issuer, '')`
 
 	const baseJoin = `
@@ -704,7 +743,7 @@ func GetRecentEventsPage(ctx context.Context, limit int, issuer string, after *E
 	events := make([]*EventLog, 0, limit+1)
 	for rows.Next() {
 		var ev EventLog
-		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
+		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.TxHash, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
 			return nil, "", fmt.Errorf("queries: scan event: %w", err)
 		}
 		events = append(events, &ev)
@@ -727,7 +766,7 @@ func GetRecentEventsPage(ctx context.Context, limit int, issuer string, after *E
 // an empty slice.
 func GetInvoiceEvents(ctx context.Context, invoiceID string) ([]*EventLog, error) {
 	const query = `
-		SELECT e.id, e.event_id, e.contract_id, e.ledger, e.ledger_closed_at,
+		SELECT e.id, e.event_id, COALESCE(e.tx_hash,''), e.contract_id, e.ledger, e.ledger_closed_at,
 		       e.event_type, e.data, COALESCE(i.issuer, '')
 		FROM events_log e
 		LEFT JOIN invoices i ON i.id = e.data ->> 'invoice_id'
@@ -741,7 +780,7 @@ func GetInvoiceEvents(ctx context.Context, invoiceID string) ([]*EventLog, error
 	events := make([]*EventLog, 0)
 	for rows.Next() {
 		var ev EventLog
-		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
+		if err := rows.Scan(&ev.ID, &ev.EventID, &ev.TxHash, &ev.ContractID, &ev.Ledger, &ev.LedgerClosedAt, &ev.EventType, &ev.Data, &ev.InvoiceIssuer); err != nil {
 			return nil, fmt.Errorf("queries: scan invoice event: %w", err)
 		}
 		events = append(events, &ev)
@@ -783,4 +822,117 @@ func UpsertCheckpoint(ctx context.Context, ledger int32) error {
 		return fmt.Errorf("queries: upsert checkpoint: %w", err)
 	}
 	return nil
+}
+
+type DbPoolDailySnapshot struct {
+	SnapshotDate          string `json:"snapshot_date"`
+	Asset                 string `json:"asset"`
+	TotalDeposits         string `json:"total_deposits"`
+	TotalFunded           string `json:"total_funded"`
+	AvailableLiquidity    string `json:"available_liquidity"`
+	UtilizationRateBps    int    `json:"utilization_rate_bps"`
+	TotalYieldDistributed string `json:"total_yield_distributed"`
+	ActiveInvoiceCount    int    `json:"active_invoice_count"`
+	TotalShares           string `json:"total_shares"`
+	SourceRecordedAt      int64  `json:"source_recorded_at"`
+}
+
+func UpsertDailyPoolSnapshots(ctx context.Context, q Querier, asOf time.Time) error {
+	day := asOf.UTC().Format("2006-01-02")
+	// Global snapshot from latest pool state.
+	_, err := q.Exec(ctx, `
+		INSERT INTO pool_daily_snapshots (
+			snapshot_date, asset, total_deposits, total_funded, available_liquidity,
+			utilization_rate_bps, total_yield_distributed, active_invoice_count, total_shares, source_recorded_at, updated_at
+		)
+		SELECT $1::date, '', ps.total_deposits, ps.total_funded, ps.available_liquidity,
+		       ps.utilization_rate_bps, ps.total_yield_distributed, ps.active_invoice_count, ps.total_shares,
+		       EXTRACT(EPOCH FROM ps.updated_at)::BIGINT, CURRENT_TIMESTAMP
+		FROM pool_snapshots ps WHERE ps.id = 1
+		ON CONFLICT (snapshot_date, asset) DO UPDATE SET
+			total_deposits = EXCLUDED.total_deposits,
+			total_funded = EXCLUDED.total_funded,
+			available_liquidity = EXCLUDED.available_liquidity,
+			utilization_rate_bps = EXCLUDED.utilization_rate_bps,
+			total_yield_distributed = EXCLUDED.total_yield_distributed,
+			active_invoice_count = EXCLUDED.active_invoice_count,
+			total_shares = EXCLUDED.total_shares,
+			source_recorded_at = EXCLUDED.source_recorded_at,
+			updated_at = CURRENT_TIMESTAMP
+	`, day)
+	if err != nil {
+		return fmt.Errorf("queries: upsert daily pool snapshot: %w", err)
+	}
+
+	// Per-asset deterministic snapshots derived from latest known indexed invoice state.
+	// Global row (asset='') is sourced from pool_snapshots above; per-asset rows capture
+	// funded/active totals per funding asset. Gaps before initial indexing are not backfilled.
+	_, err = q.Exec(ctx, `
+		INSERT INTO pool_daily_snapshots (
+			snapshot_date, asset, total_deposits, total_funded, available_liquidity,
+			utilization_rate_bps, total_yield_distributed, active_invoice_count, total_shares, source_recorded_at, updated_at
+		)
+		SELECT $1::date,
+		       COALESCE(funding_asset, ''),
+		       0,
+		       COALESCE(SUM(funded_amount) FILTER (WHERE status IN ('Funded','Active','Confirmed','Repaid')), 0),
+		       0,
+		       0,
+		       0,
+		       COUNT(*) FILTER (WHERE status IN ('Funded','Active','Confirmed'))::INT,
+		       0,
+		       EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::BIGINT,
+		       CURRENT_TIMESTAMP
+		FROM invoices
+		WHERE COALESCE(funding_asset, '') <> ''
+		GROUP BY COALESCE(funding_asset, '')
+		ON CONFLICT (snapshot_date, asset) DO UPDATE SET
+			total_funded = EXCLUDED.total_funded,
+			active_invoice_count = EXCLUDED.active_invoice_count,
+			source_recorded_at = EXCLUDED.source_recorded_at,
+			updated_at = CURRENT_TIMESTAMP
+	`, day)
+	if err != nil {
+		return fmt.Errorf("queries: upsert daily pool asset snapshots: %w", err)
+	}
+	return nil
+}
+
+func GetDailyPoolSnapshots(ctx context.Context, asset string, limit int) ([]*DbPoolDailySnapshot, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	args := []any{limit}
+	where := ""
+	if asset != "" {
+		args = append([]any{asset}, args...)
+		where = "WHERE asset = $1"
+		// limit becomes $2
+	}
+	query := fmt.Sprintf(`
+		SELECT snapshot_date::text, asset, total_deposits, total_funded, available_liquidity,
+		       utilization_rate_bps, total_yield_distributed, active_invoice_count, total_shares, source_recorded_at
+		FROM pool_daily_snapshots
+		%s
+		ORDER BY snapshot_date DESC, asset ASC
+		LIMIT $%d
+	`, where, len(args))
+	rows, err := Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("queries: get daily pool snapshots: %w", err)
+	}
+	defer rows.Close()
+	out := make([]*DbPoolDailySnapshot, 0)
+	for rows.Next() {
+		var s DbPoolDailySnapshot
+		if err := rows.Scan(&s.SnapshotDate, &s.Asset, &s.TotalDeposits, &s.TotalFunded, &s.AvailableLiquidity,
+			&s.UtilizationRateBps, &s.TotalYieldDistributed, &s.ActiveInvoiceCount, &s.TotalShares, &s.SourceRecordedAt); err != nil {
+			return nil, fmt.Errorf("queries: scan daily pool snapshot: %w", err)
+		}
+		out = append(out, &s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queries: iterate daily pool snapshots: %w", err)
+	}
+	return out, nil
 }

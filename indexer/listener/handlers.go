@@ -461,6 +461,15 @@ func (l *EventListener) handlePoolYieldDistributed(event SorobanEvent, logData m
 	amount, yieldAmount := parseU128Pair(val)
 	logData["amount"] = amount
 	logData["yield_amount"] = yieldAmount
+	// If a future/event variant includes the LP account in topic[2], capture it.
+	if len(event.Topic) >= 3 {
+		var addrVal xdr.ScVal
+		if err := xdr.SafeUnmarshalBase64(event.Topic[2], &addrVal); err == nil {
+			if addr := xdrutil.ParseAddress(addrVal); addr != "" {
+				logData["account"] = addr
+			}
+		}
+	}
 	slog.Info("Indexed event: PoolYieldDistributed", "amount", amount, "yield", yieldAmount)
 	return nil
 }
@@ -565,7 +574,11 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 		// events_log and handed to the webhook dispatcher. Pool handlers fill
 		// it while parsing; for invoice events the keys are extracted after
 		// the switch below.
-		logData := map[string]interface{}{}
+		logData := map[string]interface{}{
+			"event_id": event.ID,
+			"tx_hash":  event.TxHash,
+			"ledger":   event.Ledger,
+		}
 
 		switch eventName {
 		case "create", "InvoiceCreated":
@@ -641,7 +654,7 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 		// change: a failed insert must roll the state change back (and vice
 		// versa) so the poller re-processes a consistent unit of work instead
 		// of advancing past a half-applied event.
-		if err := db.LogEvent(ctx, tx, event.ID, event.ContractID, event.Ledger, ledgerClosedAt, eventName, logData); err != nil {
+		if err := db.LogEventWithTxHash(ctx, tx, event.ID, event.TxHash, event.ContractID, event.Ledger, ledgerClosedAt, eventName, logData); err != nil {
 			return fmt.Errorf("log event: %w", err)
 		}
 
