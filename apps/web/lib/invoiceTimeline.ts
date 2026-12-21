@@ -7,7 +7,8 @@ export type TimelineStepKey =
   | "shipped"
   | "issuerConfirmed"
   | "buyerConfirmed"
-  | "settled";
+  | "settled"
+  | "expired";
 
 export interface TimelineStepDefinition {
   key: TimelineStepKey;
