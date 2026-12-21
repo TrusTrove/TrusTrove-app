@@ -126,6 +126,7 @@ Read endpoints that expose indexed state (`/events`, `/invoices`, `/invoices/{id
 Returns indexed Soroban events. Supports `limit` and optional `issuer` filter.
 
 Cursor pagination (stable under active indexing):
+
 - `GET /events?cursor=&limit=20` returns `{ "data": [...], "limit": 20, "next_cursor": "..." }`
 - pass `next_cursor` as `cursor` to fetch the next page
 - ordering: `ledger_closed_at DESC, ledger DESC, id DESC`

@@ -11,11 +11,12 @@ import (
 	"sync"
 	"time"
 
+	indexermiddleware "trusttrove/indexer/middleware"
+
 	"github.com/getsentry/sentry-go"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/golang-jwt/jwt/v5"
-	indexermiddleware "trusttrove/indexer/middleware"
 )
 
 func AuthMiddleware(jwtSecret string) func(http.Handler) http.Handler {
