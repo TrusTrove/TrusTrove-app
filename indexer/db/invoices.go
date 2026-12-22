@@ -46,13 +46,14 @@ func DecodeInvoiceCursor(s string) (InvoiceCursor, error) {
 }
 
 // GetInvoicesCursor returns up to limit invoices matching the optional status,
-// issuer and funding asset filters, ordered by created_at DESC, id DESC and starting after
-// the given cursor (nil for the first page). nextCursor is empty when there
-// are no further rows. The keyset predicate is served by the
+// issuer, funding asset and inclusive created_at range (from, to) filters,
+// ordered by created_at DESC, id DESC and starting after the given cursor
+// (nil for the first page). A zero from or to bound is ignored. nextCursor is
+// empty when there are no further rows. The keyset predicate is served by the
 // (created_at DESC, id DESC) index from migration 015.
-func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after *InvoiceCursor, limit int) ([]*DbInvoice, string, error) {
-	predicates := make([]string, 0, 3)
-	args := make([]any, 0, 5)
+func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, from, to int64, after *InvoiceCursor, limit int) ([]*DbInvoice, string, error) {
+	predicates := make([]string, 0, 5)
+	args := make([]any, 0, 7)
 
 	if status != "" {
 		args = append(args, status)
@@ -65,6 +66,14 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 	if asset != "" {
 		args = append(args, asset)
 		predicates = append(predicates, fmt.Sprintf("funding_asset = $%d", len(args)))
+	}
+	if from > 0 {
+		args = append(args, from)
+		predicates = append(predicates, fmt.Sprintf("created_at >= $%d", len(args)))
+	}
+	if to > 0 {
+		args = append(args, to)
+		predicates = append(predicates, fmt.Sprintf("created_at <= $%d", len(args)))
 	}
 	if after != nil {
 		args = append(args, after.CreatedAt, after.ID)
@@ -80,7 +89,7 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 	args = append(args, limit+1)
 	query := fmt.Sprintf(`
 		SELECT
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			id, issuer, buyer, face_value, discount_bps, funded_amount, funding_asset, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		FROM invoices%s
@@ -98,7 +107,7 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 	for rows.Next() {
 		var inv DbInvoice
 		if err := rows.Scan(
-			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
+			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount, &inv.FundingAsset,
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
@@ -159,7 +168,7 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 	offsetPlaceholder := len(filterArgs) + 2
 	query := fmt.Sprintf(`
 		SELECT
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			id, issuer, buyer, face_value, discount_bps, funded_amount, funding_asset, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		FROM invoices%s
@@ -178,7 +187,7 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 	for rows.Next() {
 		var inv DbInvoice
 		if err := rows.Scan(
-			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
+			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount, &inv.FundingAsset,
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
@@ -193,58 +202,4 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 	}
 
 	return invoices, total, nil
-}
-
-// GetInvoicesForIssuerExport returns all invoices for a specific issuer with optional filters.
-// It is intentionally unpaginated for CSV export and orders rows deterministically.
-func GetInvoicesForIssuerExport(ctx context.Context, issuer, status, asset string) ([]*DbInvoice, error) {
-	if Pool == nil {
-		return nil, fmt.Errorf("database pool not initialized")
-	}
-	if issuer == "" {
-		return nil, fmt.Errorf("issuer is required")
-	}
-	predicates := []string{"issuer = $1"}
-	args := []any{issuer}
-	if status != "" {
-		args = append(args, status)
-		predicates = append(predicates, fmt.Sprintf("status = $%d", len(args)))
-	}
-	if asset != "" {
-		args = append(args, asset)
-		predicates = append(predicates, fmt.Sprintf("funding_asset = $%d", len(args)))
-	}
-	query := fmt.Sprintf(`
-		SELECT
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
-			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
-		FROM invoices
-		WHERE %s
-		ORDER BY created_at DESC, id DESC
-	`, strings.Join(predicates, " AND "))
-
-	rows, err := Pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("queries: export invoices: %w", err)
-	}
-	defer rows.Close()
-
-	invoices := make([]*DbInvoice, 0)
-	for rows.Next() {
-		var inv DbInvoice
-		if err := rows.Scan(
-			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
-			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
-			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
-			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
-		); err != nil {
-			return nil, fmt.Errorf("queries: scan export invoice: %w", err)
-		}
-		invoices = append(invoices, &inv)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("queries: iterate export invoices: %w", err)
-	}
-	return invoices, nil
 }
