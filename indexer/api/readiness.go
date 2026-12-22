@@ -3,88 +3,84 @@ package api
 import (
 	"context"
 	"net/http"
-	"sync"
 	"time"
 )
 
-type ReadinessChecker struct {
-	maxLag             int64
-	sustainedWindow    time.Duration
-	getLatestLedger    func(ctx context.Context) (int64, int64, error)
-	mu                 sync.Mutex
-	laggingSince       *time.Time
+// LagStatus is a snapshot of the ledger-lag readiness gate.
+type LagStatus struct {
+	// Observed is false until the listener has reported a lag at least once.
+	Observed bool
+	Lag      int64
+	// MaxLag is the configured threshold; 0 means the gate is disabled.
+	MaxLag int64
+	// Breached is true once Lag has exceeded MaxLag continuously for the
+	// sustain window.
+	Breached bool
 }
 
-func NewReadinessChecker(maxLag int64, sustainedWindow time.Duration, getLatestLedger func(context.Context) (int64, int64, error)) *ReadinessChecker {
-	if maxLag <= 0 {
-		maxLag = 100
-	}
-	if sustainedWindow <= 0 {
-		sustainedWindow = 10 * time.Second
-	}
-	return &ReadinessChecker{
-		maxLag:          maxLag,
-		sustainedWindow: sustainedWindow,
-		getLatestLedger: getLatestLedger,
-	}
+// ConfigureLagGate sets the maximum tolerated ledger lag and how long a breach
+// must last before readiness fails. A maxLag of 0 disables the gate.
+func (h *ListenerHealth) ConfigureLagGate(maxLag int64, sustain time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.maxLag = maxLag
+	h.lagSustain = sustain
+	h.lagBreachSince = time.Time{}
 }
 
-func (rc *ReadinessChecker) Check(ctx context.Context) (bool, int64, int64, error) {
-	if rc.getLatestLedger == nil {
-		return true, 0, 0, nil
-	}
-	networkLedger, indexedLedger, err := rc.getLatestLedger(ctx)
-	if err != nil {
-		return false, 0, 0, err
-	}
-	lag := networkLedger - indexedLedger
-	if lag < 0 {
-		lag = 0
-	}
-
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-
-	if lag > rc.maxLag {
-		now := time.Now()
-		if rc.laggingSince == nil {
-			rc.laggingSince = &now
+// ObserveLag records the latest lag between the chain tip and the listener's
+// position. The breach clock starts when lag first exceeds the threshold and
+// resets as soon as it drops back, so a brief spike never fails readiness.
+func (h *ListenerHealth) ObserveLag(lag int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lagObserved = true
+	h.lag = lag
+	if h.maxLag > 0 && lag > h.maxLag {
+		if h.lagBreachSince.IsZero() {
+			h.lagBreachSince = h.clock()
 		}
-		if now.Sub(*rc.laggingSince) >= rc.sustainedWindow {
-			return false, networkLedger, indexedLedger, nil
-		}
-	} else {
-		rc.laggingSince = nil
-	}
-	return true, networkLedger, indexedLedger, nil
-}
-
-func (h *APIHandler) HandleReadiness(w http.ResponseWriter, r *http.Request) {
-	rc := h.readinessChecker
-	if rc == nil {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 		return
 	}
-	ok, netL, idxL, err := rc.Check(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
+	h.lagBreachSince = time.Time{}
+}
+
+// LagStatus reports the current state of the lag gate.
+func (h *ListenerHealth) LagStatus() LagStatus {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	st := LagStatus{Observed: h.lagObserved, Lag: h.lag, MaxLag: h.maxLag}
+	if h.maxLag > 0 && !h.lagBreachSince.IsZero() {
+		st.Breached = h.clock().Sub(h.lagBreachSince) >= h.lagSustain
+	}
+	return st
+}
+
+// HandleReady serves GET /ready. Readiness is unavailable (503) when the
+// database or listener checks fail, or when the indexer has been further
+// behind the chain than the configured maximum for the sustain window.
+// Liveness (GET /health) deliberately does not look at lag, so an indexer that
+// is catching up is taken out of rotation without being restarted.
+func (h *APIHandler) HandleReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := h.CheckHealth(ctx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"status": "unavailable",
-			"error":  err.Error(),
+			"reason": "listener or database unavailable",
 		})
 		return
 	}
-	if !ok {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
-			"status":         "unavailable",
-			"error":          "maximum ledger lag exceeded",
-			"network_ledger": netL,
-			"indexed_ledger": idxL,
-		})
+	st := h.ListenerHealth().LagStatus()
+	body := map[string]any{"status": "ready", "max_ledger_lag": st.MaxLag}
+	if st.Observed {
+		body["ledger_lag"] = st.Lag
+	}
+	if st.Breached {
+		body["status"] = "unavailable"
+		body["reason"] = "ledger lag above maximum"
+		writeJSON(w, http.StatusServiceUnavailable, body)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"status":         "ready",
-		"network_ledger": netL,
-		"indexed_ledger": idxL,
-	})
+	writeJSON(w, http.StatusOK, body)
 }

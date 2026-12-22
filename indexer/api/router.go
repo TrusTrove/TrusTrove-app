@@ -439,6 +439,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		_, _ = w.Write([]byte(`{"status": "ok"}`))
 	})
 
+	// Readiness (503 while the indexer is sustainedly behind the chain). Kept
+	// separate from /health so liveness never depends on lag (issue #1261).
+	r.Get("/ready", h.HandleReady)
+
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {
 		r.Use(RateLimitMiddleware(rl))
@@ -460,7 +464,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/invoices/aging", h.HandleGetIssuerReceivablesAging)
 		r.Get("/parties/{address}/history", h.HandleGetPartyHistory)
 		r.Get("/pool/stats", h.HandleGetPoolStats)
-		r.Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get(exposureByIssuerSuccessor, h.HandleGetPoolExposureByIssuer)
+		r.With(DeprecatedRoute(legacyExposureByIssuerDeprecatedAt, legacyExposureByIssuerSunset, exposureByIssuerSuccessor)).
+			Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get("/ledger-gaps", h.HandleGetLedgerGaps)
 		r.Get("/pool/snapshots", h.HandleGetPoolSnapshots)
 		r.Get("/pool/position/{address}", h.HandleGetLPPosition)
 		r.Get("/pool/exposure/by-buyer", h.HandleGetPoolExposureByBuyer)

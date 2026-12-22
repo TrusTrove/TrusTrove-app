@@ -32,36 +32,6 @@ security:
   - bearerAuth: []
 
 paths:
-  /ready:
-    get:
-      tags: [Health]
-      summary: Readiness check
-      security: []
-      responses:
-        "200":
-          description: Indexer is ready and within lag limits
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                  network_ledger:
-                    type: integer
-                  indexed_ledger:
-                    type: integer
-        "503":
-          description: Indexer is unavailable due to database lag or connection error
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                  error:
-                    type: string
   /health:
     get:
       tags: [Health]
@@ -94,6 +64,62 @@ paths:
                   value:
                     status: degraded
                     error: listener or database unavailable
+
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness check
+      description: Reports 503 when the database or listener is unavailable, or when the indexer has been more than `INDEXER_MAX_LEDGER_LAG` ledgers behind the chain tip for `INDEXER_LAG_SUSTAIN_SECONDS`. Unlike `/health` (liveness) it takes ledger lag into account.
+      security: []
+      responses:
+        "200":
+          description: Ready to serve traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                ready:
+                  value:
+                    status: ready
+                    max_ledger_lag: 100
+                    ledger_lag: 2
+        "503":
+          description: Not ready (dependency unavailable or sustained ledger lag)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                lagging:
+                  value:
+                    status: unavailable
+                    reason: ledger lag above maximum
+                    max_ledger_lag: 100
+                    ledger_lag: 450
+
+  /ledger-gaps:
+    get:
+      tags: [Health]
+      summary: Gaps in indexed ledger ranges
+      description: Lists spans of ledgers that lie between processed ranges and were never indexed. A gap is cleared only after a successful backfill (`cmd/backfill`) covers it.
+      security: []
+      responses:
+        "200":
+          description: Gap count and list, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerGaps"
+              examples:
+                one_gap:
+                  value:
+                    gap_count: 1
+                    gaps:
+                      - from_ledger: 1200
+                        to_ledger: 1249
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /auth:
     get:
@@ -617,6 +643,36 @@ paths:
           $ref: "#/components/responses/RateLimited"
 
   /pool/exposure-by-issuer:
+    get:
+      tags: [Pool]
+      summary: Active pool exposure grouped by issuer (deprecated)
+      description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points. This path is deprecated in favour of `/pool/exposure/by-issuer` and keeps working until its Sunset date and every response carries `Deprecation`, `Sunset` and a successor `Link` header.
+      deprecated: true
+      security: []
+      responses:
+        "200":
+          description: Exposure rows ordered by active_principal desc, issuer asc
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
+            Deprecation:
+              $ref: "#/components/headers/Deprecation"
+            Sunset:
+              $ref: "#/components/headers/Sunset"
+            Link:
+              $ref: "#/components/headers/SuccessorLink"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PoolIssuerExposure"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /pool/exposure/by-issuer:
     get:
       tags: [Pool]
       summary: Active pool exposure grouped by issuer
@@ -1172,6 +1228,22 @@ components:
         type: integer
         format: int64
 
+    Deprecation:
+      description: RFC 9745 deprecation date as `@<unix seconds>`.
+      schema:
+        type: string
+        example: "@1797897600"
+    Sunset:
+      description: RFC 8594 date after which the route may be removed.
+      schema:
+        type: string
+        example: Thu, 01 Jul 2027 00:00:00 GMT
+    SuccessorLink:
+      description: Link to the replacement route with `rel="successor-version"`.
+      schema:
+        type: string
+        example: </pool/exposure/by-issuer>; rel="successor-version"
+
   parameters:
     Limit:
       name: limit
@@ -1280,6 +1352,43 @@ components:
       description: Plain-text error message (handlers use http.Error)
       type: string
 
+    ReadyResponse:
+      type: object
+      required: [status, max_ledger_lag]
+      properties:
+        status:
+          type: string
+          enum: [ready, unavailable]
+        reason:
+          type: string
+        max_ledger_lag:
+          type: integer
+          format: int64
+          description: Configured maximum lag in ledgers; 0 means the lag gate is disabled.
+        ledger_lag:
+          type: integer
+          format: int64
+          description: Latest observed lag in ledgers; omitted until the listener has reported one.
+    LedgerGap:
+      type: object
+      required: [from_ledger, to_ledger]
+      properties:
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+    LedgerGaps:
+      type: object
+      required: [gap_count, gaps]
+      properties:
+        gap_count:
+          type: integer
+        gaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerGap"
     HealthResponse:
       type: object
       properties:

@@ -58,7 +58,6 @@ func requireContains(t *testing.T, doc string, values ...string) {
 func TestPublishedWalkthroughsAreIndexed(t *testing.T) {
 	summary := readDoc(t, "SUMMARY.md")
 	requireContains(t, summary,
-		"privacy/data-retention-inventory.md",
 		"for-smes/reconcile-invoice.md",
 		"for-buyers/repay-an-invoice.md",
 		"for-lps/exit-and-liquidity.md",

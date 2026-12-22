@@ -54,7 +54,7 @@
 - [Webhooks](webhooks.md)
 - [Webhook Operations Runbook](developer-guide/webhook-operations-runbook.md)
 - [Security Headers](developer-guide/security-headers.md)
-- [Privacy and Data Retention](privacy/data-retention.md)
+- [Privacy and Data-Retention Inventory](privacy/data-retention-inventory.md)
 - [Internationalization (i18n)](developer-guide/i18n.md)
 
 ## Contributing
