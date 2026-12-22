@@ -63,7 +63,7 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid server seed: %w", err)
 	}
-	return &APIHandler{
+	h := &APIHandler{
 		cfg:             cfg,
 		serverKP:        kp,
 		respCache:       NewTTLCache(),
@@ -107,7 +107,45 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 			return db.GetLPCashFlow(ctx, db.Pool, address, after, limit)
 		},
 		readContractFn: soroban.ReadContract,
-	}, nil
+	}
+
+	// Stamp every event response with the network the indexer is reading, so
+	// consumers get full provenance (network, contract, ledger, tx, event id).
+	np := cfg.NetworkPassphrase
+	h.getRecentEventsFn = stampEvents(h.getRecentEventsFn, np)
+	h.getInvoiceEventsFn = stampInvoiceEvents(h.getInvoiceEventsFn, np)
+	h.getEventsByTxHashFn = stampInvoiceEvents(h.getEventsByTxHashFn, np)
+	page := h.getRecentEventsPageFn
+	h.getRecentEventsPageFn = func(ctx context.Context, limit int, issuer string, after *db.EventCursor) ([]*db.EventLog, string, error) {
+		events, next, err := page(ctx, limit, issuer, after)
+		setNetworkPassphrase(events, np)
+		return events, next, err
+	}
+	return h, nil
+}
+
+func setNetworkPassphrase(events []*db.EventLog, passphrase string) {
+	for _, ev := range events {
+		if ev != nil {
+			ev.NetworkPassphrase = passphrase
+		}
+	}
+}
+
+func stampEvents(fn func(context.Context, int, string) ([]*db.EventLog, error), np string) func(context.Context, int, string) ([]*db.EventLog, error) {
+	return func(ctx context.Context, limit int, issuer string) ([]*db.EventLog, error) {
+		events, err := fn(ctx, limit, issuer)
+		setNetworkPassphrase(events, np)
+		return events, err
+	}
+}
+
+func stampInvoiceEvents(fn func(context.Context, string) ([]*db.EventLog, error), np string) func(context.Context, string) ([]*db.EventLog, error) {
+	return func(ctx context.Context, key string) ([]*db.EventLog, error) {
+		events, err := fn(ctx, key)
+		setNetworkPassphrase(events, np)
+		return events, err
+	}
 }
 
 func GetServerKeypair(seed string) (*keypair.Full, error) {

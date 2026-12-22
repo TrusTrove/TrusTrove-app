@@ -91,7 +91,7 @@ paths:
                     transaction: AAAAAgAAA...
                     network_passphrase: Test SDF Network ; September 2015
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/EnvelopeBadRequest"
     post:
       tags: [Auth]
       summary: Exchange signed SEP-10 challenge for JWT
@@ -120,9 +120,9 @@ paths:
                     token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
                     expires_in: 86400
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/EnvelopeBadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/EnvelopeUnauthorized"
 
   /events:
     get:
@@ -790,6 +790,87 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /webhooks/event-types:
+    get:
+      tags: [Webhooks]
+      summary: Preview supported webhook event types
+      description: >-
+        Returns a sample envelope for each public event type plus an example of
+        the signature headers. Contains no live user data.
+      responses:
+        "200":
+          description: Event type previews
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_types:
+                    type: array
+                    items:
+                      type: object
+                  signature_example:
+                    type: object
+
+  /webhooks/{id}/pause:
+    post:
+      tags: [Webhooks]
+      summary: Pause webhook subscription
+      description: Stops deliveries for a subscription the caller owns without deleting it.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscription paused
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookPauseState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /webhooks/{id}/resume:
+    post:
+      tags: [Webhooks]
+      summary: Resume webhook subscription
+      description: Re-enables deliveries for a paused subscription the caller owns.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscription resumed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookPauseState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /webhooks:
     post:
       tags: [Webhooks]
@@ -1072,6 +1153,18 @@ components:
         maximum: 100
         default: 20
   responses:
+    EnvelopeBadRequest:
+      description: Bad request (problem-details envelope)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    EnvelopeUnauthorized:
+      description: Unauthorized (problem-details envelope)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     BadRequest:
       description: Bad request
       content:
@@ -1103,6 +1196,56 @@ components:
             type: string
 
   schemas:
+    ErrorEnvelope:
+      description: >-
+        Versioned problem-details error body. Used by the endpoints that have
+        been migrated (currently GET/POST /auth); other endpoints still return
+        plain-text errors.
+      type: object
+      properties:
+        version:
+          type: string
+          example: "1.0"
+        code:
+          type: string
+          example: BAD_REQUEST
+        message:
+          type: string
+        request_id:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+      required: [version, code, message, request_id]
+
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+      required: [field, message]
+
+    WebhookPauseState:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        event_types:
+          type: array
+          items:
+            type: string
+        paused:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, url, event_types, paused, updated_at]
     Error:
       description: Plain-text error message (handlers use http.Error)
       type: string
@@ -1403,6 +1546,9 @@ components:
           type: integer
         event_id:
           type: string
+        network_passphrase:
+          type: string
+          description: Stellar network the event was indexed from.
         contract_id:
           type: string
         ledger:
