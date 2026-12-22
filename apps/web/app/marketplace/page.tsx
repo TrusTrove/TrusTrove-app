@@ -463,6 +463,9 @@ export default function Marketplace() {
               <option value="Defaulted">
                 {t("filters.status.options.defaulted")}
               </option>
+              <option value="Expired">
+                {t("filters.status.options.expired")}
+              </option>
             </select>
           </div>
 

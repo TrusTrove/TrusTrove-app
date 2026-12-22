@@ -66,6 +66,7 @@ const statusProgress: Record<InvoiceStatus, number> = {
   Confirmed: 5,
   Repaid: 6,
   Defaulted: 6,
+  Expired: 1,
 };
 
 /** Index into {@link TIMELINE_STEPS} the invoice has reached. */

@@ -103,6 +103,7 @@ export const invoiceSchema = z.object({
     "Confirmed",
     "Repaid",
     "Defaulted",
+    "Expired",
   ]),
   createdAt: numberSchema,
   fundedAt: nullableNumberSchema,

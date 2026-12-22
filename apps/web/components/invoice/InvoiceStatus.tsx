@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   CheckCheck,
   Flame,
+  TimerOff,
   LucideIcon,
 } from "lucide-react";
 
@@ -62,6 +63,12 @@ const statusColors: Record<
     border: "border-amber-500/25",
     text: "text-amber-400",
     icon: Flame,
+  },
+  Expired: {
+    bg: "bg-rose-500/5",
+    border: "border-rose-500/25",
+    text: "text-rose-400",
+    icon: TimerOff,
   },
 };
 
