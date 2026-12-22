@@ -207,6 +207,10 @@ export function isTransitionAllowed(
   to: InvoiceStatus | "viewStatus",
   _role: "issuer" | "buyer",
 ): boolean {
+  // check role or transition validity
+  if (_role !== "issuer" && _role !== "buyer") {
+    return false;
+  }
   // viewStatus is always allowed
   if (to === "viewStatus") return true;
 
