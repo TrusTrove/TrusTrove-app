@@ -44,6 +44,7 @@ database provider's backup policy does.
 | `invoice_document_hashes`                                         | SHA-256 of an invoice document, linked to an invoice id                                            | Hash only; the document itself is never sent to or stored by the indexer.                                                                                                   |
 | `pool_snapshots`, `pool_snapshot_history`, `pool_daily_snapshots` | Aggregate pool totals only; no addresses                                                           | None. Aggregates.                                                                                                                                                           |
 | `indexer_checkpoint`, `indexer_ledger_ranges`                     | Ledger numbers only                                                                                | None. Needed to resume indexing and to detect ledger gaps.                                                                                                                  |
+| `backfill_jobs`                                                   | Ledger range, progress and a truncated error message of each backfill run; no addresses            | None. Operational history of backfill runs; rows may be deleted once the run is no longer of interest.                                                                      |
 
 ## 3. Webhook data (indexer database)
 

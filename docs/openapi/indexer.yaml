@@ -721,7 +721,14 @@ paths:
     get:
       tags: [Health]
       summary: Prometheus metrics
-      description: Exposes Prometheus-format metrics for the indexer service.
+      description: >-
+        Exposes Prometheus-format metrics for the indexer service. Webhook
+        delivery timing is exposed as the histograms
+        `trustrove_webhook_queue_age_seconds` (how long a delivery had been
+        due when an attempt finished) and
+        `trustrove_webhook_delivery_latency_seconds` (enqueue to attempt end),
+        both labelled only by `outcome` (`delivered`, `retried`,
+        `dead_lettered`); subscription URLs and secrets are never used as labels.
       security: []
       responses:
         "200":
@@ -730,6 +737,41 @@ paths:
             text/plain:
               schema:
                 type: string
+
+  /backfill/jobs/{id}:
+    get:
+      tags: [Health]
+      summary: Get backfill job status
+      description: >-
+        Returns the durable state of a bounded backfill job started with the
+        `backfill` command: its ledger range, the current ledger, progress,
+        the last error, and whether it has completed. The endpoint is read-only
+        and never launches, resumes or retries a job.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Backfill job state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackfillJob"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
 
   /pool/snapshots:
     get:
@@ -1470,6 +1512,50 @@ components:
         - next_attempt_at
         - created_at
         - updated_at
+
+    BackfillJob:
+      type: object
+      description: >-
+        Durable state of one bounded backfill run. `progress` is the fraction of
+        the range already processed (0 to 1); `current_ledger` is the last
+        ledger applied (one below `from_ledger` before the first event).
+      properties:
+        id:
+          type: integer
+          format: int64
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+        current_ledger:
+          type: integer
+          format: int32
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+        status:
+          type: string
+          enum: [running, completed, failed]
+        completed:
+          type: boolean
+        last_error:
+          type: string
+          nullable: true
+          description: Truncated error message of the failure, if any.
+        started_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required: [id, from_ledger, to_ledger, current_ledger, progress, status, completed, last_error, started_at, updated_at, completed_at]
 
     WebhookAuditLog:
       type: object
