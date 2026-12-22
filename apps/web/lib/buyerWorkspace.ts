@@ -50,7 +50,7 @@ export interface BuyerInvoiceGroup {
   invoices: Invoice[];
 }
 
-const CLOSED_STATUSES = new Set(["Repaid", "Defaulted", "Cancelled"]);
+const CLOSED_STATUSES = new Set(["Repaid", "Defaulted", "Cancelled", "Expired"]);
 
 function sortByDueDate(invoices: Invoice[]): Invoice[] {
   return [...invoices].sort(
