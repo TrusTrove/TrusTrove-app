@@ -111,5 +111,7 @@ overrides:
   cross-spawn: ">=7.1.0 <8"
   # Package: ws (GHSA-37g9-w4hg-h9qr) — security patch floor for webpack-bundle-analyzer dev tooling; retains >=7.5.14 <8 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
   ws: ">=7.5.14 <8"
+  # Package: parse5 (GHSA-wp8c-jm64-5g84) — security patch floor for jsdom HTML parsing in web tests; retains >=8.1.1 <9 until transitive ranges advance. Owner: maintainers; Review-by: 2027-02-21
+  parse5: ">=8.1.1 <9"
 patchedDependencies:
   zod@3.25.76: patches/zod@3.25.76.patch
