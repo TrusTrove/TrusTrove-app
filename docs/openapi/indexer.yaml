@@ -275,16 +275,20 @@ paths:
       tags: [Invoices]
       summary: Export issuer invoices as CSV
       description: >-
-        Authenticated export of invoices owned by the caller's issuer address.
-        The export is not paginated and applies the same documented filters as
-        the list endpoint. Formula-leading cell values are escaped to reduce CSV
-        injection risk in spreadsheet clients.
+        Authenticated streaming export of invoices owned by the caller's issuer
+        address. Rows are streamed with keyset pagination so memory stays flat
+        for any book size, and each row includes the `funding_asset` column.
+        Applies the same documented filters as the list endpoint plus an
+        optional inclusive `created_at` range (`from`/`to`). Formula-leading
+        cell values are escaped to reduce CSV injection risk in spreadsheet
+        clients.
       security:
         - bearerAuth: []
       parameters:
         - name: status
           in: query
           required: false
+          description: Exact status filter. An unknown value returns 400 listing the valid values.
           schema:
             type: string
             enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
@@ -294,6 +298,22 @@ paths:
           schema:
             type: string
             pattern: "^C[A-Z2-7]{55}$"
+        - name: from
+          in: query
+          required: false
+          description: Only include invoices with `created_at >= from` (inclusive, Unix seconds).
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: to
+          in: query
+          required: false
+          description: Only include invoices with `created_at <= to` (inclusive, Unix seconds). Must be greater than or equal to `from` when both are set.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
       responses:
         '200':
           description: CSV export
@@ -319,6 +339,7 @@ paths:
         - name: status
           in: query
           required: false
+          description: Exact status filter. An unknown value returns 400 listing the valid values.
           schema:
             type: string
             enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
@@ -472,7 +493,10 @@ paths:
     get:
       tags: [Invoices]
       summary: Find invoices by document hash
-      description: Returns every invoice ID associated with an exact SHA-256 document hash for Underwrite duplicate checks.
+      description: >-
+        Returns every invoice ID associated with an exact SHA-256 document hash
+        for Underwrite duplicate checks. IDs are bare 64-character hexadecimal
+        so they can be passed straight to `/invoices/{id}`.
       security: []
       parameters:
         - name: hash
@@ -482,6 +506,16 @@ paths:
             type: string
             pattern: "^[0-9a-f]{64}$"
           example: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        - name: format
+          in: query
+          required: false
+          deprecated: true
+          description: >-
+            Set to `0x` to restore the legacy `0x`-prefixed invoice IDs. This
+            compatibility option is deprecated; use the default bare hex.
+          schema:
+            type: string
+            enum: ["0x"]
       responses:
         "200":
           description: Matching invoice IDs. The array is empty when there is no match.
@@ -490,7 +524,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DocumentHashMatches"
               example:
-                invoiceIds: ["0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
+                invoiceIds: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
         "400":
           $ref: "#/components/responses/BadRequest"
 
@@ -748,8 +782,11 @@ paths:
           schema:
             type: integer
             default: 100
+            minimum: 1
             maximum: 500
-          description: Maximum number of snapshots to return
+          description: >-
+            Maximum number of snapshots to return. A non-numeric value or one
+            below 1 returns 400; values above 500 are clamped to 500.
         - name: period
           in: query
           required: false
@@ -1523,7 +1560,7 @@ components:
           type: array
           items:
             type: string
-            pattern: "^0x[0-9a-fA-F]{64}$"
+            pattern: "^[0-9a-f]{64}$"
       required: [invoiceIds]
 
     PartyHistory:
@@ -1587,6 +1624,9 @@ components:
           type: integer
         funded_amount:
           type: string
+        funding_asset:
+          type: string
+          description: Funding asset contract ID (C...) for the invoice.
         due_date:
           type: integer
           format: int64
