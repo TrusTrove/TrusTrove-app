@@ -100,7 +100,7 @@ const COMPARISON_FIELDS: Array<{
   {
     key: "status",
     label: "Status",
-    render: (inv) => <InvoiceStatus status={inv.status} />,
+    render: (inv) => <InvoiceStatusBadge status={inv.status} />,
   },
 ];
 
