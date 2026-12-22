@@ -65,6 +65,25 @@ paths:
                     status: degraded
                     error: listener or database unavailable
 
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Introspect auth session
+      description: Returns token subject, issued-at, expiry, and network for the caller's valid bearer token.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Active session info
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /auth:
     get:
       tags: [Auth]
@@ -1285,8 +1304,9 @@ components:
     WebhookDeliveryAttempt:
       type: object
       description: >-
-        Redacted delivery row. Destination URL, signing secret, and payload are
-        intentionally absent.
+        Redacted delivery row. Destination URL and signing secret are
+        intentionally absent. Payloads are archived immutably at enqueue time
+        so retries send identical signed bytes across attempts.
       properties:
         id:
           type: integer
@@ -1436,6 +1456,9 @@ components:
       properties:
         id:
           type: string
+        status:
+          type: string
+          enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
           description: Hexadecimal BytesN<32> invoice identifier.
           pattern: "^[0-9a-fA-F]{64}$"
         issuer:

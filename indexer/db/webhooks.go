@@ -52,6 +52,7 @@ type WebhookDelivery struct {
 	EndpointSecret         string          `json:"endpoint_secret"` // denormalized for worker convenience
 	EndpointPreviousSecret *string         `json:"endpoint_previous_secret,omitempty"`
 	PreviousSecretExpires  *time.Time      `json:"previous_secret_expires_at,omitempty"`
+	EventVersion           string          `json:"event_version"`
 }
 
 // deliveryColumns is the webhook_deliveries half of the claiming query's
