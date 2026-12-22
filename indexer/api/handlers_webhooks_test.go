@@ -1,7 +1,6 @@
 package api
 
 import (
-	"trusttrove/indexer/db"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trusttrove/indexer/db"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"

@@ -76,7 +76,9 @@ var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eve
 		RETURNING id, user_address, target_url, signing_secret, event_types, created_at
 	`, userAddr, u, secret, eventTypes).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.CreatedAt)
 	if err == nil {
-		if db.Pool != nil { _ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created") }
+		if db.Pool != nil {
+			_ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created")
+		}
 	}
 	return sub, err
 }
@@ -163,7 +165,9 @@ var getWebhookDeliveryAttempts = func(ctx context.Context, id uuid.UUID, userAdd
 
 var deleteWebhookSub = func(ctx context.Context, id uuid.UUID, userAddr string) (int64, error) {
 	// record audit first; row is removed by delete but audit keeps the subscription_id/actor/action/timestamp
-	if db.Pool != nil { _ = db.CreateWebhookAuditLog(ctx, db.Pool, id, userAddr, "webhook.deleted") }
+	if db.Pool != nil {
+		_ = db.CreateWebhookAuditLog(ctx, db.Pool, id, userAddr, "webhook.deleted")
+	}
 	cmd, err := db.Pool.Exec(ctx, `
 		DELETE FROM webhook_subscriptions
 		WHERE id = $1 AND user_address = $2
@@ -444,8 +448,8 @@ func (h *APIHandler) HandleTestWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if db.Pool != nil {
-	if db.Pool != nil { _ = db.CreateWebhookAuditLog(r.Context(), db.Pool, sub.ID, userAddr, "webhook.test_queued") }
-}
+		_ = db.CreateWebhookAuditLog(r.Context(), db.Pool, sub.ID, userAddr, "webhook.test_queued")
+	}
 	writeJSON(w, http.StatusAccepted, map[string]interface{}{
 		"subscription_id": sub.ID,
 		"event_type":      "webhook.test",
