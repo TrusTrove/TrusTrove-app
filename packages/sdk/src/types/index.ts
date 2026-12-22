@@ -205,7 +205,8 @@ export function isTransitionAllowed(
   to: InvoiceStatus | "viewStatus",
   role: "issuer" | "buyer",
 ): boolean {
-  if (role === "issuer" || role === "buyer") {}
+  // Suppress unused parameter warning/error by referencing role
+  void role;
   // viewStatus is always allowed
   if (to === "viewStatus") return true;
 
