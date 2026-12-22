@@ -16,6 +16,7 @@ describe("invoiceStatusTransitionMap", () => {
       "Confirmed",
       "Repaid",
       "Defaulted",
+      "Expired",
     ];
 
     for (const status of statuses) {
@@ -29,10 +30,11 @@ describe("invoiceStatusTransitionMap", () => {
     // Created can transition to Listed
     expect(invoiceStatusTransitionMap.get("Created")).toEqual(["Listed"]);
 
-    // Listed can transition to Funded or Defaulted
+    // Listed can transition to Funded, Defaulted, or Expired
     expect(invoiceStatusTransitionMap.get("Listed")).toEqual([
       "Funded",
       "Defaulted",
+      "Expired",
     ]);
 
     // Funded can transition to Active, Repaid, or Defaulted
@@ -60,6 +62,9 @@ describe("invoiceStatusTransitionMap", () => {
 
     // Defaulted has no transitions (terminal state)
     expect(invoiceStatusTransitionMap.get("Defaulted")).toEqual([]);
+
+    // Expired has no transitions (terminal state)
+    expect(invoiceStatusTransitionMap.get("Expired")).toEqual([]);
   });
 });
 
