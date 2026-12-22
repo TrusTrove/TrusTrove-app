@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-
 // WebhookSubscription represents a webhook subscription in the database.
 type WebhookSubscription struct {
 	ID                    uuid.UUID  `json:"id"`
@@ -25,8 +24,7 @@ type WebhookSubscription struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
 }
-// WebhookSubscription represents a webhook subscription in the database.
-// WebhookSubscription unified in webhook.go or webhooks.go
+
 // DefaultClaimLockTTL is how long ClaimPendingDeliveries holds a row for a
 // single attempt. It must stay well above the delivery worker's HTTP timeout so
 // an in-flight attempt is never handed to a second worker, while still
@@ -119,7 +117,7 @@ func ListActiveWebhookSubscriptionsForEvent(ctx context.Context, eventType strin
 	query := `
 		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
 		FROM webhook_subscriptions
-		WHERE active = TRUE AND event_types @> ARRAY[$1]::text[]
+		WHERE active = TRUE AND paused = FALSE AND event_types @> ARRAY[$1]::text[]
 	`
 	rows, err := Pool.Query(ctx, query, eventType)
 	if err != nil {
@@ -278,6 +276,7 @@ func ClaimPendingDeliveries(ctx context.Context, limit int, lockFor time.Duratio
 				AND wd.next_attempt_at <= CURRENT_TIMESTAMP
 				AND (wd.locked_until IS NULL OR wd.locked_until < CURRENT_TIMESTAMP)
 				AND ws.active = TRUE
+				AND ws.paused = FALSE
 			ORDER BY wd.next_attempt_at ASC
 			LIMIT $1
 			FOR UPDATE OF wd SKIP LOCKED

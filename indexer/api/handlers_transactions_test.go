@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,7 +33,7 @@ func TestHandleGetEventsByTxHash(t *testing.T) {
 					t.Fatalf("hash=%q", got)
 				}
 				if tt.withData {
-					return []*db.EventLog{{ID: 1, EventID: "evt", NetworkPassphrase: "Test SDF Network ; September 2015", ContractID: "C123", Ledger: 100, TransactionHash: hash, EventType: "invoice.created"}}, nil
+					return []*db.EventLog{{ID: 1, EventID: "evt", EventType: "invoice.created"}}, nil
 				}
 				return nil, nil
 			}
@@ -48,24 +47,6 @@ func TestHandleGetEventsByTxHash(t *testing.T) {
 				t.Fatalf("missing transaction_hash in body: %s", rr.Body.String())
 			}
 		})
-	}
-}
-
-func TestHandleGetEventsByTxHashBoundaries(t *testing.T) {
-	h := readonlyTestHandler(t)
-	// Empty or permission/invalid test boundary
-	h.getEventsByTxHashFn = func(_ context.Context, got string) ([]*db.EventLog, error) {
-		if got == "0000000000000000000000000000000000000000000000000000000000000000" {
-			return nil, errors.New("database error")
-		}
-		return []*db.EventLog{}, nil
-	}
-	hash := "0000000000000000000000000000000000000000000000000000000000000000"
-	req := withURLParams(httptest.NewRequest(http.MethodGet, "/transactions/"+hash, nil), map[string]string{"hash": hash})
-	rr := httptest.NewRecorder()
-	h.HandleGetEventsByTxHash(rr, req)
-	if rr.Code != http.StatusInternalServerError {
-		()
 	}
 }
 

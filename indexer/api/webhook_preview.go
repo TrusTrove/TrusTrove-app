@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
-
-
 )
 
 // HandleGetWebhookEventTypePreview returns sample payloads for each supported
@@ -103,7 +101,7 @@ func (h *APIHandler) HandleGetWebhookEventTypePreview(w http.ResponseWriter, r *
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"event_types": previews,
-		"signature_example": map[string]interface{
+		"signature_example": map[string]interface{}{
 			"header_name":           "X-TrusTrove-Signature",
 			"timestamp_header_name": "X-TrusTrove-Timestamp",
 			"algorithm":             "HMAC-SHA256",

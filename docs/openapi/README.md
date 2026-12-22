@@ -24,6 +24,7 @@ The OpenAPI 3.0 specification for the Go indexer/API lives in [`indexer.yaml`](.
 | DELETE | `/webhooks/{id}`            | JWT  | Delete webhook subscription                           |
 | POST   | `/webhooks/{id}/pause`      | JWT  | Pause webhook subscription                            |
 | POST   | `/webhooks/{id}/resume`     | JWT  | Resume webhook subscription                           |
+| GET    | `/webhooks/event-types`     | None | Preview webhook event types and sample payloads       |
 
 ## Linting
 

@@ -5,12 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-
 )
 
 func TestHandleWebhookEventTypesPreview(t *testing.T) {
 	h := readonlyTestHandler(t)
+	h.cfg.RateLimitRPS = 1000
 	r, stopRouter := NewRouter(h)
 	t.Cleanup(stopRouter)
 
@@ -19,7 +18,7 @@ func TestHandleWebhookEventTypesPreview(t *testing.T) {
 	r.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /webhooks/event-types/preview status = %d, want %d", rec.Code, http.StatusOK)
+		t.Fatalf("GET /webhooks/event-types status = %d, want %d", rec.Code, http.StatusOK)
 	}
 
 	var body struct {

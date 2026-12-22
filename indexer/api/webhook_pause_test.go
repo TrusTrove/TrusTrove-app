@@ -6,86 +6,73 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"trusttrove/indexer/db"
 )
+
+const pauseTestAddr = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+
+func pauseRequest(h http.HandlerFunc, id string, addr string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/"+id+"/pause", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", id)
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+	if addr != "" {
+		ctx = WithUserAddress(ctx, addr)
+	}
+	w := httptest.NewRecorder()
+	h(w, req.WithContext(ctx))
+	return w
+}
+
+func stubSetWebhookPaused(t *testing.T, fn func(ctx context.Context, id uuid.UUID, userAddr string, paused bool) (*WebhookPauseState, error)) {
+	t.Helper()
+	orig := setWebhookPaused
+	setWebhookPaused = fn
+	t.Cleanup(func() { setWebhookPaused = orig })
+}
 
 func TestHandlePauseWebhook_Unauthorized(t *testing.T) {
 	h := &APIHandler{}
-	req := httptest.NewRequest(http.MethodPatch, "/webhooks/123e4567-e89b-12d3-a456-426614174000", nil)
-	w := httptest.NewRecorder()
-
-	h.HandlePauseWebhook(w, req)
-
+	w := pauseRequest(h.HandlePauseWebhook, uuid.NewString(), "")
 	if w.Code != http.StatusUnauthorized {
-		t.Errorf("expected status 401, got %d", w.Code)
+		t.Errorf("status = %d, want 401", w.Code)
 	}
 }
 
-func TestHandlePauseWebhook_InvalidUUID(t *testing.T) {
+func TestHandlePauseWebhook_InvalidID(t *testing.T) {
 	h := &APIHandler{}
-	req := httptest.NewRequest(http.MethodPatch, "/webhooks/not-a-uuid", nil)
-	ctx := context.WithValue(req.Context(), userAddressKey, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
-	req = req.WithContext(ctx)
-	w := httptest.NewRecorder()
-
-	h.HandlePauseWebhook(w, req)
-
+	w := pauseRequest(h.HandlePauseWebhook, "not-a-uuid", pauseTestAddr)
 	if w.Code != http.StatusBadRequest {
-		t.Errorf("expected status 400, got %d", w.Code)
+		t.Errorf("status = %d, want 400", w.Code)
 	}
 }
 
-func TestHandlePauseWebhook_Success(t *testing.T) {
-	oldFn := setWebhookPausedFn
-	defer func() { setWebhookPausedFn = oldFn }()
-
-	subID := uuid.New()
-	setWebhookPausedFn = func(ctx context.Context, id uuid.UUID, userAddr string, paused bool) (*db.WebhookSubscription, error) {
-		return &db.WebhookSubscription{
-			ID:          subID,
-			UserAddress: userAddr,
-			TargetURL:   "https://example.com/hook",
-			Paused:      paused,
-		}, nil
-	}
-
+func TestHandlePauseAndResumeWebhook_Success(t *testing.T) {
+	id := uuid.New()
+	var gotPaused bool
+	var gotAddr string
+	stubSetWebhookPaused(t, func(_ context.Context, sid uuid.UUID, userAddr string, paused bool) (*WebhookPauseState, error) {
+		gotPaused, gotAddr = paused, userAddr
+		return &WebhookPauseState{ID: sid, URL: "https://example.com/hook", Paused: paused}, nil
+	})
 	h := &APIHandler{}
-	req := httptest.NewRequest(http.MethodPatch, "/webhooks/"+subID.String(), nil)
-	ctx := context.WithValue(req.Context(), userAddressKey, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
-	req = req.WithContext(ctx)
-	w := httptest.NewRecorder()
 
-	h.HandlePauseWebhook(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("expected status 200, got %d", w.Code)
+	if w := pauseRequest(h.HandlePauseWebhook, id.String(), pauseTestAddr); w.Code != http.StatusOK || !gotPaused || gotAddr != pauseTestAddr {
+		t.Errorf("pause: status=%d paused=%v addr=%q", w.Code, gotPaused, gotAddr)
+	}
+	if w := pauseRequest(h.HandleResumeWebhook, id.String(), pauseTestAddr); w.Code != http.StatusOK || gotPaused {
+		t.Errorf("resume: status=%d paused=%v", w.Code, gotPaused)
 	}
 }
 
-func TestHandleResumeWebhook_Success(t *testing.T) {
-	oldFn := setWebhookPausedFn
-	defer func() { setWebhookPausedFn = oldFn }()
-
-	subID := uuid.New()
-	setWebhookPausedFn = func(ctx context.Context, id uuid.UUID, userAddr string, paused bool) (*db.WebhookSubscription, error) {
-		return &db.WebhookSubscription{
-			ID:          subID,
-			UserAddress: userAddr,
-			TargetURL:   "https://example.com/hook",
-			Paused:      paused,
-		}, nil
-	}
-
+func TestHandlePauseWebhook_NotOwnerIsNotFound(t *testing.T) {
+	stubSetWebhookPaused(t, func(context.Context, uuid.UUID, string, bool) (*WebhookPauseState, error) {
+		return nil, nil
+	})
 	h := &APIHandler{}
-	req := httptest.NewRequest(http.MethodPatch, "/webhooks/"+subID.String(), nil)
-	ctx := context.WithValue(req.Context(), userAddressKey, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
-	req = req.WithContext(ctx)
-	w := httptest.NewRecorder()
-
-	h.HandleResumeWebhook(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("expected status 200, got %d", w.Code)
+	w := pauseRequest(h.HandlePauseWebhook, uuid.NewString(), pauseTestAddr)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", w.Code)
 	}
 }

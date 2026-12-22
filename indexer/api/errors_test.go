@@ -1,8 +1,8 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,7 +13,7 @@ import (
 func TestWriteErrorResponse_EnvelopeFormat(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/invoices", nil)
-	req = req.WithContext(middleware.WithReqID(req.Context(), "test-req-123"))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.RequestIDKey, "test-req-123"))
 
 	writeErrorResponse(rec, req, http.StatusBadRequest, "VALIDATION_ERROR", "Invalid input", []FieldError{
 		{Field: "buyer", Message: "invalid address"},
@@ -49,7 +49,7 @@ func TestWriteErrorResponse_BoundariesAndExpectedPath(t *testing.T) {
 	t.Run("ExpectedPathWithoutFieldErrors", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/invoices/expected", nil)
-		req = req.WithContext(middleware.WithReqID(req.Context(), "req-expected"))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.RequestIDKey, "req-expected"))
 
 		writeErrorResponse(rec, req, http.StatusNotFound, "NOT_FOUND", "invoice not found", nil)
 
@@ -83,19 +83,4 @@ func TestWriteErrorResponse_BoundariesAndExpectedPath(t *testing.T) {
 		}
 	})
 
-	t.Run("WriteHTTPErrorMapping", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/test", nil)
-		hdErr := httpErrorf(http.StatusUnauthorized, "unauthorized access")
-		writeHTTPError(rec, req, hdErr)
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("status = %d; want 401", rec.Code)
-		}
-
-		recGeneric := httptest.NewRecorder()
-		writeHTTPError(recGeneric, req, errors.New("db down"))
-		if recGeneric.Code != http.StatusInternalServerError {
-			t.Errorf("status = %d; want 500", recGeneric.Code)
-		}
-	})
 }

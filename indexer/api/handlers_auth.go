@@ -13,13 +13,13 @@ import (
 func (h *APIHandler) HandleGetAuth(w http.ResponseWriter, r *http.Request) {
 	address := r.URL.Query().Get("address")
 	if address == "" {
-		http.Error(w, "missing address parameter", http.StatusBadRequest)
+		writeErrorResponse(w, r, http.StatusBadRequest, "BAD_REQUEST", "missing address parameter", []FieldError{{Field: "address", Message: "required"}})
 		return
 	}
 
 	_, err := keypair.Parse(address)
 	if err != nil {
-		http.Error(w, "invalid address format", http.StatusBadRequest)
+		writeErrorResponse(w, r, http.StatusBadRequest, "BAD_REQUEST", "invalid address format", []FieldError{{Field: "address", Message: "invalid Stellar address"}})
 		return
 	}
 
@@ -47,13 +47,13 @@ func (h *APIHandler) HandlePostAuth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.Transaction == "" {
-		http.Error(w, "missing transaction parameter", http.StatusBadRequest)
+		writeErrorResponse(w, r, http.StatusBadRequest, "BAD_REQUEST", "missing transaction parameter", []FieldError{{Field: "transaction", Message: "required"}})
 		return
 	}
 
 	clientAddr, err := auth.VerifyChallenge(body.Transaction, h.serverKP, h.cfg.NetworkPassphrase)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("challenge verification failed: %s", err.Error()), http.StatusUnauthorized)
+		writeErrorResponse(w, r, http.StatusUnauthorized, "UNAUTHORIZED", fmt.Sprintf("challenge verification failed: %s", err.Error()), nil)
 		return
 	}
 
