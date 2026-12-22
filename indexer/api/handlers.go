@@ -44,6 +44,7 @@ type APIHandler struct {
 	getRecentEventsPageFn         func(context.Context, int, string, *db.EventCursor) ([]*db.EventLog, string, error)
 	getInvoiceEventsFn            func(context.Context, string) ([]*db.EventLog, error)
 	getIndexerWatermarkFn         func(context.Context) (*db.IndexerWatermark, error)
+	getLedgerGapsFn               func(context.Context) ([]db.LedgerGap, error)
 	getEventsByTxHashFn           func(context.Context, string) ([]*db.EventLog, error)
 	getProtocolStatsFn            func(context.Context) (*db.ProtocolStats, error)
 	patchInvoiceStatusFn          func(context.Context, string, string) error
@@ -79,6 +80,7 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getRecentEventsPageFn:     db.GetRecentEventsPage,
 		getInvoiceEventsFn:        db.GetInvoiceEvents,
 		getIndexerWatermarkFn:     db.GetIndexerWatermark,
+		getLedgerGapsFn:           db.GetLedgerGaps,
 		getEventsByTxHashFn:       getEventsByTxHashFnDefault,
 		getProtocolStatsFn:        db.GetProtocolStats,
 		patchInvoiceStatusFn: func(ctx context.Context, id, status string) error {
@@ -219,6 +221,9 @@ func (h *APIHandler) ListenerHealth() *ListenerHealth {
 			pollInterval = time.Duration(h.cfg.IndexerPollIntervalMs) * time.Millisecond
 		}
 		h.listenerHealth = NewListenerHealth(pollInterval)
+		if h.cfg != nil {
+			h.listenerHealth.ConfigureLagGate(int64(h.cfg.IndexerMaxLedgerLag), h.cfg.IndexerLagSustain)
+		}
 	}
 	return h.listenerHealth
 }
