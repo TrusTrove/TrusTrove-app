@@ -239,3 +239,97 @@ func TestLoadConfig(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadConfigRejectsInvalidNumericEnv covers issue #939: mistyped or
+// out-of-range numeric settings must fail loudly, naming the variable and the
+// value, instead of silently falling back to a default.
+func TestLoadConfigRejectsInvalidNumericEnv(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"INDEXER_POLL_INTERVAL_MS", "5s"},
+		{"INDEXER_POLL_INTERVAL_MS", "0"},
+		{"INDEXER_POLL_INTERVAL_MS", "-5"},
+		{"INDEXER_POLL_INTERVAL_MS", "99"},
+		{"INDEXER_POLL_INTERVAL_MS", "3600001"},
+		{"JWT_EXPIRY_HOURS", "24h"},
+		{"JWT_EXPIRY_HOURS", "0"},
+		{"JWT_EXPIRY_HOURS", "-1"},
+		{"JWT_EXPIRY_HOURS", "721"},
+		{"RATE_LIMIT_RPS", "fast"},
+		{"RATE_LIMIT_RPS", "0"},
+		{"RATE_LIMIT_RPS", "-3"},
+		{"RATE_LIMIT_RPS", "100001"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			env := requiredConfigEnv()
+			env[tc.name] = tc.value
+			setConfigEnv(t, env)
+
+			cfg, err := LoadConfig()
+			if err == nil {
+				t.Fatalf("LoadConfig accepted %s=%q; want an error", tc.name, tc.value)
+			}
+			if cfg != nil {
+				t.Fatalf("LoadConfig config = %+v, want nil on error", cfg)
+			}
+			if !strings.Contains(err.Error(), tc.name) {
+				t.Errorf("error %q does not name the variable %s", err, tc.name)
+			}
+		})
+	}
+}
+
+// TestLoadConfigAcceptsNumericEnvBounds checks that the documented inclusive
+// bounds are accepted.
+func TestLoadConfigAcceptsNumericEnvBounds(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		get   func(*Config) int
+		want  int
+	}{
+		{"INDEXER_POLL_INTERVAL_MS", "100", func(c *Config) int { return c.IndexerPollIntervalMs }, 100},
+		{"INDEXER_POLL_INTERVAL_MS", "3600000", func(c *Config) int { return c.IndexerPollIntervalMs }, 3600000},
+		{"JWT_EXPIRY_HOURS", "1", func(c *Config) int { return c.JWTExpiryHours }, 1},
+		{"JWT_EXPIRY_HOURS", "720", func(c *Config) int { return c.JWTExpiryHours }, 720},
+		{"RATE_LIMIT_RPS", "1", func(c *Config) int { return c.RateLimitRPS }, 1},
+		{"RATE_LIMIT_RPS", " 100000 ", func(c *Config) int { return c.RateLimitRPS }, 100000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			env := requiredConfigEnv()
+			env[tc.name] = tc.value
+			setConfigEnv(t, env)
+
+			cfg, err := LoadConfig()
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			if got := tc.get(cfg); got != tc.want {
+				t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadConfigReportsEveryInvalidNumericEnv makes sure one bad value does
+// not hide another.
+func TestLoadConfigReportsEveryInvalidNumericEnv(t *testing.T) {
+	env := requiredConfigEnv()
+	env["INDEXER_POLL_INTERVAL_MS"] = "5s"
+	env["JWT_EXPIRY_HOURS"] = "0"
+	setConfigEnv(t, env)
+
+	_, err := LoadConfig()
+	if err == nil {
+		t.Fatal("LoadConfig accepted invalid values")
+	}
+	for _, want := range []string{"INDEXER_POLL_INTERVAL_MS", `"5s"`, "JWT_EXPIRY_HOURS"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}

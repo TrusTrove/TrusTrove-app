@@ -207,6 +207,9 @@ func getProtocolStats(ctx context.Context, q Querier) (*ProtocolStats, error) {
 // roll back together (see db.WithTx and the listener's event handling).
 
 func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error) {
+	if err := ValidateInvoiceAmounts(inv.FaceValue, inv.FundedAmount); err != nil {
+		return false, fmt.Errorf("queries: insert invoice %s: %w", inv.ID, err)
+	}
 	query := `
 		INSERT INTO invoices (
 			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
@@ -286,6 +289,9 @@ func UpdateInvoiceListed(ctx context.Context, q Querier, id string, status strin
 }
 
 func UpdateInvoiceFunded(ctx context.Context, q Querier, id string, status string, fundedAmount string, fundedAt int64) error {
+	if _, err := ParseInvoiceAmount("funded_amount", fundedAmount); err != nil {
+		return fmt.Errorf("queries: update invoice funded %s: %w", id, err)
+	}
 	query := `
 		UPDATE invoices 
 		SET status = $1, funded_amount = $2, funded_at = $3
@@ -608,14 +614,17 @@ func IsEventProcessed(ctx context.Context, id string) (bool, error) {
 }
 
 type EventLog struct {
-	ID             int             `json:"id"`
-	EventID        string          `json:"event_id"`
-	TxHash         string          `json:"tx_hash,omitempty"`
-	ContractID     string          `json:"contract_id"`
-	Ledger         int32           `json:"ledger"`
-	LedgerClosedAt int64           `json:"ledger_closed_at"`
-	EventType      string          `json:"event_type"`
-	Data           json.RawMessage `json:"data"`
+	// NetworkPassphrase identifies the Stellar network the event was indexed from.
+	// It is stamped by the API layer, not stored per row.
+	NetworkPassphrase string          `json:"network_passphrase,omitempty"`
+	ID                int             `json:"id"`
+	EventID           string          `json:"event_id"`
+	TxHash            string          `json:"tx_hash,omitempty"`
+	ContractID        string          `json:"contract_id"`
+	Ledger            int32           `json:"ledger"`
+	LedgerClosedAt    int64           `json:"ledger_closed_at"`
+	EventType         string          `json:"event_type"`
+	Data              json.RawMessage `json:"data"`
 	// InvoiceIssuer is the issuer of the invoice the event refers to, resolved
 	// from the invoices table. It is empty for events that are not about a
 	// known invoice (pool and registry events).

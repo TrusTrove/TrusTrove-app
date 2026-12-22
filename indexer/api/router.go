@@ -442,6 +442,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		_, _ = w.Write([]byte(`{"status": "ok"}`))
 	})
 
+	// Readiness (503 while the indexer is sustainedly behind the chain). Kept
+	// separate from /health so liveness never depends on lag (issue #1261).
+	r.Get("/ready", h.HandleReady)
+
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {
 		r.Use(RateLimitMiddleware(rl))
@@ -454,6 +458,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.Get("/stats", h.HandleGetStats)
 		r.Get("/events", h.HandleGetEvents)
+		r.Get("/webhooks/event-types", h.HandleGetWebhookEventTypePreview)
 		r.Get("/transactions/{hash}", h.HandleGetEventsByTxHash)
 		r.Get("/invoices/by-document-hash/{hash}", h.HandleGetInvoicesByDocumentHash)
 		r.Get("/invoices/{id}/events", h.HandleGetInvoiceEvents)
@@ -462,7 +467,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/invoices/aging", h.HandleGetIssuerReceivablesAging)
 		r.Get("/parties/{address}/history", h.HandleGetPartyHistory)
 		r.Get("/pool/stats", h.HandleGetPoolStats)
-		r.Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get(exposureByIssuerSuccessor, h.HandleGetPoolExposureByIssuer)
+		r.With(DeprecatedRoute(legacyExposureByIssuerDeprecatedAt, legacyExposureByIssuerSunset, exposureByIssuerSuccessor)).
+			Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get("/ledger-gaps", h.HandleGetLedgerGaps)
 		r.Get("/pool/snapshots", h.HandleGetPoolSnapshots)
 		r.Get("/pool/position/{address}", h.HandleGetLPPosition)
 		r.Get("/pool/exposure/by-buyer", h.HandleGetPoolExposureByBuyer)
@@ -484,14 +492,20 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.With(indexermiddleware.InvoiceRateLimitMiddleware(invoiceLimiter)).Post("/invoices", h.HandleCreateInvoice)
 		r.Get("/invoices/export", h.HandleExportInvoices)
+		r.Get("/backfill/jobs/{id}", h.HandleGetBackfillJob)
 		r.Patch("/invoices/{id}/status", h.HandlePatchInvoiceStatus)
 
 		// Webhooks
 		r.Post("/webhooks", h.HandleCreateWebhook)
 		r.Get("/webhooks", h.HandleGetWebhooks)
 		r.Get("/webhooks/{id}/deliveries", h.HandleGetWebhookDeliveries)
+		r.Get("/webhooks/{id}/audit", h.HandleGetWebhookAuditLogs)
+		r.Post("/webhooks/{id}/test", h.HandleTestWebhook)
+		r.Post("/webhooks/{id}/deliveries/{deliveryId}/retry", h.HandleRetryWebhookDelivery)
 		r.Post("/webhooks/{id}/rotate-secret", h.HandleRotateWebhookSecret)
 		r.Delete("/webhooks/{id}", h.HandleDeleteWebhook)
+		r.Post("/webhooks/{id}/pause", h.HandlePauseWebhook)
+		r.Post("/webhooks/{id}/resume", h.HandleResumeWebhook)
 	})
 
 	return r, func() {

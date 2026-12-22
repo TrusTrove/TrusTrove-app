@@ -90,6 +90,62 @@ paths:
                     status: degraded
                     error: listener or database unavailable
 
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness check
+      description: Reports 503 when the database or listener is unavailable, or when the indexer has been more than `INDEXER_MAX_LEDGER_LAG` ledgers behind the chain tip for `INDEXER_LAG_SUSTAIN_SECONDS`. Unlike `/health` (liveness) it takes ledger lag into account.
+      security: []
+      responses:
+        "200":
+          description: Ready to serve traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                ready:
+                  value:
+                    status: ready
+                    max_ledger_lag: 100
+                    ledger_lag: 2
+        "503":
+          description: Not ready (dependency unavailable or sustained ledger lag)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                lagging:
+                  value:
+                    status: unavailable
+                    reason: ledger lag above maximum
+                    max_ledger_lag: 100
+                    ledger_lag: 450
+
+  /ledger-gaps:
+    get:
+      tags: [Health]
+      summary: Gaps in indexed ledger ranges
+      description: Lists spans of ledgers that lie between processed ranges and were never indexed. A gap is cleared only after a successful backfill (`cmd/backfill`) covers it.
+      security: []
+      responses:
+        "200":
+          description: Gap count and list, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerGaps"
+              examples:
+                one_gap:
+                  value:
+                    gap_count: 1
+                    gaps:
+                      - from_ledger: 1200
+                        to_ledger: 1249
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /auth:
     get:
       tags: [Auth]
@@ -116,7 +172,7 @@ paths:
                     transaction: AAAAAgAAA...
                     network_passphrase: Test SDF Network ; September 2015
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/EnvelopeBadRequest"
     post:
       tags: [Auth]
       summary: Exchange signed SEP-10 challenge for JWT
@@ -145,9 +201,9 @@ paths:
                     token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
                     expires_in: 86400
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/EnvelopeBadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/EnvelopeUnauthorized"
 
   /events:
     get:
@@ -614,6 +670,36 @@ paths:
   /pool/exposure-by-issuer:
     get:
       tags: [Pool]
+      summary: Active pool exposure grouped by issuer (deprecated)
+      description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points. This path is deprecated in favour of `/pool/exposure/by-issuer` and keeps working until its Sunset date and every response carries `Deprecation`, `Sunset` and a successor `Link` header.
+      deprecated: true
+      security: []
+      responses:
+        "200":
+          description: Exposure rows ordered by active_principal desc, issuer asc
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
+            Deprecation:
+              $ref: "#/components/headers/Deprecation"
+            Sunset:
+              $ref: "#/components/headers/Sunset"
+            Link:
+              $ref: "#/components/headers/SuccessorLink"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PoolIssuerExposure"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /pool/exposure/by-issuer:
+    get:
+      tags: [Pool]
       summary: Active pool exposure grouped by issuer
       description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points.
       security: []
@@ -660,7 +746,14 @@ paths:
     get:
       tags: [Health]
       summary: Prometheus metrics
-      description: Exposes Prometheus-format metrics for the indexer service.
+      description: >-
+        Exposes Prometheus-format metrics for the indexer service. Webhook
+        delivery timing is exposed as the histograms
+        `trustrove_webhook_queue_age_seconds` (how long a delivery had been
+        due when an attempt finished) and
+        `trustrove_webhook_delivery_latency_seconds` (enqueue to attempt end),
+        both labelled only by `outcome` (`delivered`, `retried`,
+        `dead_lettered`); subscription URLs and secrets are never used as labels.
       security: []
       responses:
         "200":
@@ -669,6 +762,41 @@ paths:
             text/plain:
               schema:
                 type: string
+
+  /backfill/jobs/{id}:
+    get:
+      tags: [Health]
+      summary: Get backfill job status
+      description: >-
+        Returns the durable state of a bounded backfill job started with the
+        `backfill` command: its ledger range, the current ledger, progress,
+        the last error, and whether it has completed. The endpoint is read-only
+        and never launches, resumes or retries a job.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Backfill job state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackfillJob"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
 
   /pool/snapshots:
     get:
@@ -815,6 +943,87 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /webhooks/event-types:
+    get:
+      tags: [Webhooks]
+      summary: Preview supported webhook event types
+      description: >-
+        Returns a sample envelope for each public event type plus an example of
+        the signature headers. Contains no live user data.
+      responses:
+        "200":
+          description: Event type previews
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_types:
+                    type: array
+                    items:
+                      type: object
+                  signature_example:
+                    type: object
+
+  /webhooks/{id}/pause:
+    post:
+      tags: [Webhooks]
+      summary: Pause webhook subscription
+      description: Stops deliveries for a subscription the caller owns without deleting it.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscription paused
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookPauseState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /webhooks/{id}/resume:
+    post:
+      tags: [Webhooks]
+      summary: Resume webhook subscription
+      description: Re-enables deliveries for a paused subscription the caller owns.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscription resumed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookPauseState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /webhooks:
     post:
       tags: [Webhooks]
@@ -901,6 +1110,130 @@ paths:
           $ref: "#/components/responses/NotFound"
         '429':
           $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/audit:
+    get:
+      tags: [Webhooks]
+      summary: List webhook audit records
+      description: >-
+        Returns owner-scoped audit records for webhook changes (create, delete,
+        secret rotation, test delivery queue, manual retry). Records include
+        actor, action, subscription ID, and timestamp only; no secrets or payloads.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        '200':
+          description: Audit records for the subscription
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WebhookAuditLog"
+                required: [data]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/test:
+    post:
+      tags: [Webhooks]
+      summary: Queue a webhook test delivery
+      description: >-
+        Queues a signed `webhook.test` event for the owned subscription. The
+        delivery is recorded like any other webhook delivery and does not mutate
+        invoice state.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Test delivery queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription_id: { type: string, format: uuid }
+                  event_type: { type: string }
+                  event_id: { type: string }
+                  status: { type: string }
+                required: [subscription_id, event_type, event_id, status]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/deliveries/{deliveryId}/retry:
+    post:
+      tags: [Webhooks]
+      summary: Retry a dead-lettered webhook delivery
+      description: >-
+        Requeues one dead-lettered delivery for an owned subscription. Only
+        dead-lettered deliveries that have not already been manually requeued
+        can be retried; duplicate or in-flight attempts are prevented.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: deliveryId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '202':
+          description: Delivery requeued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer, format: int64 }
+                  subscription_id: { type: string, format: uuid }
+                  status: { type: string }
+                  next_attempt_at: { type: string, format: date-time }
+                  requeued: { type: boolean }
+                required: [id, subscription_id, status, next_attempt_at, requeued]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '409':
+          description: Delivery not dead-lettered or already requeued
+        '429':
+          $ref: "#/components/responses/RateLimited"
   /webhooks/{id}/rotate-secret:
     post:
       tags: [Webhooks]
@@ -962,6 +1295,22 @@ components:
         type: integer
         format: int64
 
+    Deprecation:
+      description: RFC 9745 deprecation date as `@<unix seconds>`.
+      schema:
+        type: string
+        example: "@1797897600"
+    Sunset:
+      description: RFC 8594 date after which the route may be removed.
+      schema:
+        type: string
+        example: Thu, 01 Jul 2027 00:00:00 GMT
+    SuccessorLink:
+      description: Link to the replacement route with `rel="successor-version"`.
+      schema:
+        type: string
+        example: </pool/exposure/by-issuer>; rel="successor-version"
+
   parameters:
     Limit:
       name: limit
@@ -973,6 +1322,18 @@ components:
         maximum: 100
         default: 20
   responses:
+    EnvelopeBadRequest:
+      description: Bad request (problem-details envelope)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    EnvelopeUnauthorized:
+      description: Unauthorized (problem-details envelope)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     BadRequest:
       description: Bad request
       content:
@@ -1004,10 +1365,97 @@ components:
             type: string
 
   schemas:
+    ErrorEnvelope:
+      description: >-
+        Versioned problem-details error body. Used by the endpoints that have
+        been migrated (currently GET/POST /auth); other endpoints still return
+        plain-text errors.
+      type: object
+      properties:
+        version:
+          type: string
+          example: "1.0"
+        code:
+          type: string
+          example: BAD_REQUEST
+        message:
+          type: string
+        request_id:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+      required: [version, code, message, request_id]
+
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+      required: [field, message]
+
+    WebhookPauseState:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        event_types:
+          type: array
+          items:
+            type: string
+        paused:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, url, event_types, paused, updated_at]
     Error:
       description: Plain-text error message (handlers use http.Error)
       type: string
 
+    ReadyResponse:
+      type: object
+      required: [status, max_ledger_lag]
+      properties:
+        status:
+          type: string
+          enum: [ready, unavailable]
+        reason:
+          type: string
+        max_ledger_lag:
+          type: integer
+          format: int64
+          description: Configured maximum lag in ledgers; 0 means the lag gate is disabled.
+        ledger_lag:
+          type: integer
+          format: int64
+          description: Latest observed lag in ledgers; omitted until the listener has reported one.
+    LedgerGap:
+      type: object
+      required: [from_ledger, to_ledger]
+      properties:
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+    LedgerGaps:
+      type: object
+      required: [gap_count, gaps]
+      properties:
+        gap_count:
+          type: integer
+        gaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerGap"
     HealthResponse:
       type: object
       properties:
@@ -1089,6 +1537,71 @@ components:
         - next_attempt_at
         - created_at
         - updated_at
+
+    BackfillJob:
+      type: object
+      description: >-
+        Durable state of one bounded backfill run. `progress` is the fraction of
+        the range already processed (0 to 1); `current_ledger` is the last
+        ledger applied (one below `from_ledger` before the first event).
+      properties:
+        id:
+          type: integer
+          format: int64
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+        current_ledger:
+          type: integer
+          format: int32
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+        status:
+          type: string
+          enum: [running, completed, failed]
+        completed:
+          type: boolean
+        last_error:
+          type: string
+          nullable: true
+          description: Truncated error message of the failure, if any.
+        started_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required: [id, from_ledger, to_ledger, current_ledger, progress, status, completed, last_error, started_at, updated_at, completed_at]
+
+    WebhookAuditLog:
+      type: object
+      description: >-
+        Audit record for a webhook mutation. Contains no secret values or payloads.
+      properties:
+        id:
+          type: integer
+          format: int64
+        subscription_id:
+          type: string
+          format: uuid
+        actor:
+          type: string
+        action:
+          type: string
+          enum: [webhook.created, webhook.deleted, webhook.secret_rotated, webhook.test_queued, webhook.delivery_requeued]
+        created_at:
+          type: string
+          format: date-time
+      required: [id, subscription_id, actor, action, created_at]
 
     CreateInvoiceRequest:
       type: object
@@ -1283,6 +1796,9 @@ components:
           type: integer
         event_id:
           type: string
+        network_passphrase:
+          type: string
+          description: Stellar network the event was indexed from.
         contract_id:
           type: string
         ledger:

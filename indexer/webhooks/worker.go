@@ -270,6 +270,7 @@ func (w *DeliveryWorker) attemptDelivery(ctx context.Context, delivery *db.Webho
 			slog.Error("webhook worker: mark success failed", "delivery_id", delivery.ID, "error", dbErr)
 		}
 		api.WebhookDeliveriesTotal.WithLabelValues("delivered").Inc()
+		api.ObserveWebhookDeliveryTiming("delivered", delivery.CreatedAt, delivery.NextAttemptAt, time.Now())
 		slog.Info("webhook worker: delivered", "delivery_id", delivery.ID, "endpoint", redactURL(delivery.EndpointURL), "status", resp.StatusCode)
 		return
 	}
@@ -297,6 +298,7 @@ func (w *DeliveryWorker) handleFailure(ctx context.Context, delivery *db.Webhook
 			slog.Error("webhook worker: mark dead_letter failed", "delivery_id", delivery.ID, "error", err)
 		}
 		api.WebhookDeliveriesTotal.WithLabelValues("dead_lettered").Inc()
+		api.ObserveWebhookDeliveryTiming("dead_lettered", delivery.CreatedAt, delivery.NextAttemptAt, time.Now())
 		slog.Error("webhook worker: delivery dead-lettered", "delivery_id", delivery.ID, "endpoint", endpoint)
 		return
 	}
@@ -310,6 +312,7 @@ func (w *DeliveryWorker) handleFailure(ctx context.Context, delivery *db.Webhook
 		slog.Error("webhook worker: mark retry failed", "delivery_id", delivery.ID, "error", err)
 	}
 	api.WebhookDeliveriesTotal.WithLabelValues("retried").Inc()
+	api.ObserveWebhookDeliveryTiming("retried", delivery.CreatedAt, delivery.NextAttemptAt, time.Now())
 }
 
 const (

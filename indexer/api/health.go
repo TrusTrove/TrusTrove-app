@@ -28,6 +28,13 @@ type ListenerHealth struct {
 	staleAfter    time.Duration
 	now           func() time.Time
 	Lag           int
+
+	// Ledger-lag gate behind /ready (issue #1261); see readiness.go.
+	lagObserved    bool
+	lag            int64
+	maxLag         int64
+	lagSustain     time.Duration
+	lagBreachSince time.Time
 }
 
 var LedgerLag = prometheus.NewGauge(prometheus.GaugeOpts{

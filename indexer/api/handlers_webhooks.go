@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"trusttrove/indexer/db"
 	"trusttrove/indexer/netguard"
 )
@@ -75,6 +77,11 @@ var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eve
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, user_address, target_url, signing_secret, event_types, created_at
 	`, userAddr, u, secret, eventTypes).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.CreatedAt)
+	if err == nil {
+		if db.Pool != nil {
+			_ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created")
+		}
+	}
 	return sub, err
 }
 
@@ -159,6 +166,10 @@ var getWebhookDeliveryAttempts = func(ctx context.Context, id uuid.UUID, userAdd
 }
 
 var deleteWebhookSub = func(ctx context.Context, id uuid.UUID, userAddr string) (int64, error) {
+	// record audit first; row is removed by delete but audit keeps the subscription_id/actor/action/timestamp
+	if db.Pool != nil {
+		_ = db.CreateWebhookAuditLog(ctx, db.Pool, id, userAddr, "webhook.deleted")
+	}
 	cmd, err := db.Pool.Exec(ctx, `
 		DELETE FROM webhook_subscriptions
 		WHERE id = $1 AND user_address = $2
@@ -270,6 +281,86 @@ func (h *APIHandler) HandleGetWebhookDeliveries(w http.ResponseWriter, r *http.R
 	})
 }
 
+var getWebhookAuditLogs = func(ctx context.Context, id uuid.UUID, userAddr string, limit int) ([]*db.WebhookAuditLog, bool, error) {
+	return db.ListWebhookAuditLogs(ctx, id, userAddr, limit)
+}
+
+func (h *APIHandler) HandleGetWebhookAuditLogs(w http.ResponseWriter, r *http.Request) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	limit := defaultWebhookDeliveryLimit
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > maxWebhookDeliveryLimit {
+			http.Error(w, "invalid limit", http.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+	logs, found, err := getWebhookAuditLogs(r.Context(), id, userAddr, limit)
+	if err != nil {
+		internalError(w, r, "failed to query webhook audit logs", err)
+		return
+	}
+	if !found {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"data": logs})
+}
+
+var requeueWebhookDeliveryFn = func(ctx context.Context, deliveryID int64, subscriptionID uuid.UUID, userAddr string) (*db.WebhookDelivery, bool, error) {
+	return db.RequeueWebhookDelivery(ctx, deliveryID, subscriptionID, userAddr)
+}
+
+func (h *APIHandler) HandleRetryWebhookDelivery(w http.ResponseWriter, r *http.Request) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	subID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	deliveryID, err := strconv.ParseInt(chi.URLParam(r, "deliveryId"), 10, 64)
+	if err != nil || deliveryID < 1 {
+		http.Error(w, "invalid delivery id", http.StatusBadRequest)
+		return
+	}
+
+	delivery, foundSub, err := requeueWebhookDeliveryFn(r.Context(), deliveryID, subID, userAddr)
+	if err != nil {
+		internalError(w, r, "failed to requeue webhook delivery", err)
+		return
+	}
+	if !foundSub {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+	if delivery == nil {
+		http.Error(w, "delivery not found or not requeueable", http.StatusConflict)
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"id":              delivery.ID,
+		"subscription_id": delivery.SubscriptionID,
+		"status":          delivery.Status,
+		"next_attempt_at": delivery.NextAttemptAt,
+		"requeued":        true,
+	})
+}
+
 func (h *APIHandler) HandleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 	userAddr, ok := GetUserAddress(r.Context())
 	if !ok {
@@ -302,6 +393,71 @@ const defaultWebhookSecretOverlap = 24 * time.Hour
 
 var rotateWebhookSecretFn = func(ctx context.Context, id uuid.UUID, userAddr, newSecret string, overlap time.Duration) (*db.WebhookSubscription, error) {
 	return db.RotateWebhookSubscriptionSecret(ctx, id, userAddr, newSecret, overlap)
+}
+
+var getWebhookSubByOwner = func(ctx context.Context, id uuid.UUID, userAddr string) (*db.WebhookSubscription, bool, error) {
+	sub, err := db.GetWebhookSubscriptionByID(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	if sub == nil {
+		return nil, false, nil
+	}
+	var owner *string
+	if err := db.Pool.QueryRow(ctx, `SELECT user_address FROM webhook_subscriptions WHERE id = $1`, id).Scan(&owner); err != nil {
+		return nil, false, err
+	}
+	if owner == nil || *owner != userAddr {
+		return nil, false, nil
+	}
+	return sub, true, nil
+}
+
+var createTestWebhookDeliveryFn = func(ctx context.Context, subscriptionID uuid.UUID, eventType, eventID string, payload []byte) error {
+	return db.CreateWebhookDelivery(ctx, db.Pool, subscriptionID, eventType, eventID, payload)
+}
+
+func (h *APIHandler) HandleTestWebhook(w http.ResponseWriter, r *http.Request) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	sub, found, err := getWebhookSubByOwner(r.Context(), id, userAddr)
+	if err != nil {
+		internalError(w, r, "failed to load webhook subscription", err)
+		return
+	}
+	if !found || sub == nil {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+	eventID := "test-" + uuid.NewString()
+	payload, _ := json.Marshal(map[string]interface{}{
+		"type":            "webhook.test",
+		"subscription_id": sub.ID.String(),
+		"event_id":        eventID,
+		"timestamp":       time.Now().UTC().Format(time.RFC3339),
+		"data":            map[string]interface{}{"test": true},
+	})
+	if err := createTestWebhookDeliveryFn(r.Context(), sub.ID, "webhook.test", eventID, payload); err != nil {
+		internalError(w, r, "failed to queue webhook test delivery", err)
+		return
+	}
+	if db.Pool != nil {
+		_ = db.CreateWebhookAuditLog(r.Context(), db.Pool, sub.ID, userAddr, "webhook.test_queued")
+	}
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"subscription_id": sub.ID,
+		"event_type":      "webhook.test",
+		"event_id":        eventID,
+		"status":          "pending",
+	})
 }
 
 func (h *APIHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.Request) {
@@ -342,4 +498,71 @@ func (h *APIHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.Re
 		"previous_secret_expires_at": sub.PreviousSecretExpires,
 		"rotated_at":                 sub.UpdatedAt,
 	})
+}
+
+// WebhookPauseState is the owner-visible result of pausing or resuming a
+// subscription.
+type WebhookPauseState struct {
+	ID         uuid.UUID `json:"id"`
+	URL        string    `json:"url"`
+	EventTypes []string  `json:"event_types"`
+	Paused     bool      `json:"paused"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// setWebhookPaused flips the paused flag on a subscription the caller owns.
+// It returns (nil, nil) when the subscription does not exist or belongs to
+// another user, so the handler can answer 404 without revealing which.
+var setWebhookPaused = func(ctx context.Context, id uuid.UUID, userAddr string, paused bool) (*WebhookPauseState, error) {
+	var st WebhookPauseState
+	err := db.Pool.QueryRow(ctx, `
+		UPDATE webhook_subscriptions
+		SET paused = $3, updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1 AND user_address = $2
+		RETURNING id, target_url, event_types, paused, updated_at
+	`, id, userAddr, paused).Scan(&st.ID, &st.URL, &st.EventTypes, &st.Paused, &st.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (h *APIHandler) handleSetWebhookPaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+
+	st, err := setWebhookPaused(r.Context(), id, userAddr, paused)
+	if err != nil {
+		internalError(w, r, "failed to update webhook", err)
+		return
+	}
+	if st == nil {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, st)
+}
+
+// HandlePauseWebhook stops deliveries for one of the caller's subscriptions
+// without deleting it (POST /webhooks/{id}/pause).
+func (h *APIHandler) HandlePauseWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleSetWebhookPaused(w, r, true)
+}
+
+// HandleResumeWebhook re-enables deliveries (POST /webhooks/{id}/resume).
+func (h *APIHandler) HandleResumeWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleSetWebhookPaused(w, r, false)
 }

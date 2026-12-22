@@ -121,6 +121,7 @@ describe("Marketplace translations", () => {
       ["Confirmed", "Confirmed (Delivered)"],
       ["Repaid", "Repaid (Settled)"],
       ["Defaulted", "Defaulted"],
+      ["Expired", "Expired (Listing Lapsed)"],
     ]);
     expect(screen.getByLabelText("Min Value")).toHaveAttribute(
       "placeholder",
