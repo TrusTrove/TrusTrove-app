@@ -111,6 +111,7 @@ function InvoiceStatusBadge({ status }: { status: Invoice["status"] }) {
     Confirmed: "bg-amber-500/20 text-amber-400",
     Repaid: "bg-primary/20 text-primary",
     Defaulted: "bg-red-500/20 text-red-400",
+    Expired: "bg-rose-500/20 text-rose-400",
   };
 
   const label: Record<Invoice["status"], string> = {
@@ -121,6 +122,7 @@ function InvoiceStatusBadge({ status }: { status: Invoice["status"] }) {
     Confirmed: "CONFIRMED",
     Repaid: "REPAID",
     Defaulted: "DEFAULTED",
+    Expired: "EXPIRED",
   };
 
   return (

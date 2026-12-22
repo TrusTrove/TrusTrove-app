@@ -1,8 +1,6 @@
 /**
  * Represents the lifecycle status of an invoice in the factoring system.
  */
-export type * from './indexer.js';
-
 export type InvoiceStatus =
   | "Created"
   | "Listed"
@@ -10,7 +8,8 @@ export type InvoiceStatus =
   | "Active"
   | "Confirmed"
   | "Repaid"
-  | "Defaulted";
+  | "Defaulted"
+  | "Expired";
 
 /**
  * Supported asset types for invoicing and payments.
@@ -24,7 +23,7 @@ export interface Profile {
   /** The Stellar public key of the profile owner. */
   address: string;
   /** The role of the user, either as an issuer of invoices or a buyer. */
-  role?: "issuer" | "buyer";
+  role: "issuer" | "buyer";
   /** Whether the user has completed necessary KYC/KYB verification. */
   verified: boolean;
   /** Unix timestamp (seconds) when the profile was registered. */
@@ -153,12 +152,13 @@ export const invoiceStatusTransitionMap: ReadonlyMap<
   readonly InvoiceStatus[]
 > = new Map<InvoiceStatus, InvoiceStatus[]>([
   ["Created", ["Listed"]],
-  ["Listed", ["Funded", "Defaulted"]],
+  ["Listed", ["Funded", "Defaulted", "Expired"]],
   ["Funded", ["Active", "Repaid", "Defaulted"]],
   ["Active", ["Confirmed", "Repaid", "Defaulted"]],
   ["Confirmed", ["Repaid", "Defaulted"]],
   ["Repaid", []],
   ["Defaulted", []],
+  ["Expired", []],
 ]);
 
 /**
@@ -205,11 +205,14 @@ export function allowedActions(
 export function isTransitionAllowed(
   from: InvoiceStatus,
   to: InvoiceStatus | "viewStatus",
-  role: "issuer" | "buyer",
+  _role: "issuer" | "buyer",
 ): boolean {
+  // check role or transition validity
+  if (_role !== "issuer" && _role !== "buyer") {
+    return false;
+  }
   // viewStatus is always allowed
   if (to === "viewStatus") return true;
-  void role;
 
   // Check if the target status is a valid transition from the current status
   const allowedNext = invoiceStatusTransitionMap.get(from) ?? [];

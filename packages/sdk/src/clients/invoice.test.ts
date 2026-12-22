@@ -247,6 +247,39 @@ describe("InvoiceClient", () => {
     });
   });
 
+  describe("expireListing", () => {
+    it("calls expire_listing with the invoice id and caller", async () => {
+      vi.mocked(client["writeContract"]).mockResolvedValue("mock-hash");
+      const caller = "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB";
+
+      const result = await client.expireListing("abcd", caller, caller);
+
+      expect(result).toBe(true);
+      expect(client["writeContract"]).toHaveBeenCalledWith(
+        "expire_listing",
+        expect.any(Array),
+        caller,
+      );
+      const args = vi.mocked(client["writeContract"]).mock.calls[0][1];
+      expect(args).toHaveLength(2);
+    });
+  });
+
+  describe("getExpiryWindow", () => {
+    it("reads get_expiry_window with no arguments", async () => {
+      vi.mocked(client["readContract"]).mockResolvedValue(86_400);
+      const signer = "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB";
+
+      await expect(client.getExpiryWindow(signer)).resolves.toBe(86_400);
+      expect(client["readContract"]).toHaveBeenCalledWith(
+        "get_expiry_window",
+        [],
+        signer,
+        expect.any(Function),
+      );
+    });
+  });
+
   describe("get", () => {
     it("calls readContract with correct arguments", async () => {
       const mockInvoice = { id: "abcd", status: "created" };

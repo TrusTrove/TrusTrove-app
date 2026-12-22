@@ -2,16 +2,17 @@ package api
 
 import (
 	"context"
-	"errors"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"trusttrove/indexer/db"
 	"trusttrove/indexer/netguard"
 )
@@ -27,14 +28,20 @@ type WebhookSubscription struct {
 	URL         string    `json:"url"`
 	Secret      string    `json:"secret,omitempty"`
 	EventTypes  []string  `json:"event_types"`
-	Active             bool       `json:"active"`
-	ChallengeExpiresAt *time.Time `json:"challenge_expires_at,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	// OrderedDelivery is true when the subscription opted into in-order,
+	// one-at-a-time delivery (#1267).
+	OrderedDelivery bool `json:"ordered_delivery"`
+	// Verified is true once the destination answered the ownership challenge
+	// (#1268). Unverified subscriptions receive no deliveries.
+	Verified  bool      `json:"verified"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type CreateWebhookRequest struct {
 	URL        string   `json:"url"`
 	EventTypes []string `json:"event_types"`
+	// OrderedDelivery opts the subscription into in-order delivery (#1267).
+	OrderedDelivery bool `json:"ordered_delivery"`
 }
 
 // WebhookDeliveryAttempt is the redacted, owner-visible view of a delivery
@@ -71,18 +78,15 @@ func isSafeURL(urlString string) bool {
 }
 
 // Database access functions are isolated in variables to allow mocking in tests.
-var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string) (WebhookSubscription, error) {
+var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string, ordered bool) (WebhookSubscription, error) {
 	var sub WebhookSubscription
-	challengeToken, err := generateSecret()
-	if err != nil {
-		return sub, err
-	}
-	expiresAt := time.Now().Add(24 * time.Hour)
+	// verified_at stays NULL: the destination must answer the ownership
+	// challenge (POST /webhooks/{id}/verify) before deliveries start.
 	err := db.Pool.QueryRow(ctx, `
-INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types, active, challenge_token, challenge_expires_at)
-		VALUES ($1, $2, $3, $4, false, $5, $6)
-		RETURNING id, user_address, target_url, signing_secret, event_types, active, challenge_expires_at, created_at
-	`, userAddr, u, secret, eventTypes, challengeToken, expiresAt).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.Active, &sub.ChallengeExpiresAt, &sub.CreatedAt)
+		INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types, ordered_delivery)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, user_address, target_url, signing_secret, event_types, ordered_delivery, created_at
+	`, userAddr, u, secret, eventTypes, ordered).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.OrderedDelivery, &sub.CreatedAt)
 	if err == nil {
 		if db.Pool != nil {
 			_ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created")
@@ -93,7 +97,7 @@ INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, eve
 
 var getWebhookSubs = func(ctx context.Context, userAddr string) ([]WebhookSubscription, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, user_address, target_url, event_types, active, challenge_expires_at, created_at
+		SELECT id, user_address, target_url, event_types, ordered_delivery, verified_at IS NOT NULL, created_at
 		FROM webhook_subscriptions
 		WHERE user_address = $1
 		ORDER BY created_at DESC
@@ -106,7 +110,7 @@ var getWebhookSubs = func(ctx context.Context, userAddr string) ([]WebhookSubscr
 	subs := []WebhookSubscription{}
 	for rows.Next() {
 		var sub WebhookSubscription
-		if err := rows.Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.EventTypes, &sub.Active, &sub.ChallengeExpiresAt, &sub.CreatedAt); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.EventTypes, &sub.OrderedDelivery, &sub.Verified, &sub.CreatedAt); err != nil {
 			return nil, err
 		}
 		subs = append(subs, sub)
@@ -218,7 +222,7 @@ func (h *APIHandler) HandleCreateWebhook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sub, err := createWebhookSub(r.Context(), userAddr, req.URL, secret, req.EventTypes)
+	sub, err := createWebhookSub(r.Context(), userAddr, req.URL, secret, req.EventTypes, req.OrderedDelivery)
 	if err != nil {
 		internalError(w, r, "failed to create webhook subscription", err)
 		return
@@ -226,127 +230,6 @@ func (h *APIHandler) HandleCreateWebhook(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(sub)
-}
-
-var triggerWebhookChallengeFn = func(ctx context.Context, id uuid.UUID, userAddr string) error {
-	var targetURL, token string
-	var expiresAt time.Time
-	err := db.Pool.QueryRow(ctx, `
-		SELECT target_url, challenge_token, challenge_expires_at
-		FROM webhook_subscriptions
-		WHERE id = $1 AND user_address = $2
-	`, id, userAddr).Scan(&targetURL, &token, &expiresAt)
-	if err != nil {
-		return err
-	}
-	// In a real run or test dispatch challenge request (mockable or outbound)
-	return nil
-}
-
-var verifyWebhookChallengeFn = func(ctx context.Context, id uuid.UUID, userAddr, token string) (*WebhookSubscription, error) {
-	var sub WebhookSubscription
-	var dbToken string
-	var expiresAt time.Time
-	err := db.Pool.QueryRow(ctx, `
-		SELECT id, user_address, target_url, signing_secret, event_types, active, challenge_token, challenge_expires_at, created_at
-		FROM webhook_subscriptions
-		WHERE id = $1 AND user_address = $2
-	`, id, userAddr).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.Active, &dbToken, &expiresAt, &sub.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	if time.Now().After(expiresAt) {
-		return nil, errors.New("challenge expired")
-	}
-	if token != dbToken {
-		return nil, errors.New("invalid challenge token")
-	}
-	_, err = db.Pool.Exec(ctx, `
-		UPDATE webhook_subscriptions
-		SET active = true, challenge_token = NULL
-		WHERE id = $1
-	`, id)
-	if err != nil {
-		return nil, err
-	}
-	sub.Active = true
-	return &sub, nil
-}
-
-var retriggerWebhookChallengeFn = func(ctx context.Context, id uuid.UUID, userAddr string) error {
-	newToken, err := generateSecret()
-	if err != nil {
-		return err
-	}
-	newExpires := time.Now().Add(24 * time.Hour)
-	cmd, err := db.Pool.Exec(ctx, `
-		UPDATE webhook_subscriptions
-		SET challenge_token = $1, challenge_expires_at = $2
-		WHERE id = $3 AND user_address = $4
-	`, newToken, newExpires, id, userAddr)
-	if err != nil {
-		return err
-	}
-	if cmd.RowsAffected() == 0 {
-		return errors.New("not found")
-	}
-	return triggerWebhookChallengeFn(ctx, id, userAddr)
-}
-
-func (h *APIHandler) HandleTriggerWebhookChallenge(w http.ResponseWriter, r *http.Request) {
-	userAddr, ok := GetUserAddress(r.Context())
-	if !ok {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	idStr := chi.URLParam(r, "id")
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		http.Error(w, "invalid subscription id", http.StatusBadRequest)
-		return
-	}
-
-	if err := retriggerWebhookChallengeFn(r.Context(), id, userAddr); err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "challenge_dispatched"})
-}
-
-func (h *APIHandler) HandleVerifyWebhookChallenge(w http.ResponseWriter, r *http.Request) {
-	userAddr, ok := GetUserAddress(r.Context())
-	if !ok {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	idStr := chi.URLParam(r, "id")
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		http.Error(w, "invalid subscription id", http.StatusBadRequest)
-		return
-	}
-
-	var req struct {
-		Token string `json:"token"`
-	}
-	if !decodeJSONBody(w, r, &req, 1024) || req.Token == "" {
-		http.Error(w, "token is required", http.StatusBadRequest)
-		return
-	}
-
-	sub, err := verifyWebhookChallengeFn(r.Context(), id, userAddr, req.Token)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if sub == nil {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(sub)
 }
 
@@ -564,6 +447,10 @@ func (h *APIHandler) HandleTestWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "webhook not found", http.StatusNotFound)
 		return
 	}
+	if sub.VerifiedAt == nil {
+		http.Error(w, "webhook destination is not verified; call POST /webhooks/{id}/verify first", http.StatusConflict)
+		return
+	}
 	eventID := "test-" + uuid.NewString()
 	payload, _ := json.Marshal(map[string]interface{}{
 		"type":            "webhook.test",
@@ -625,4 +512,71 @@ func (h *APIHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.Re
 		"previous_secret_expires_at": sub.PreviousSecretExpires,
 		"rotated_at":                 sub.UpdatedAt,
 	})
+}
+
+// WebhookPauseState is the owner-visible result of pausing or resuming a
+// subscription.
+type WebhookPauseState struct {
+	ID         uuid.UUID `json:"id"`
+	URL        string    `json:"url"`
+	EventTypes []string  `json:"event_types"`
+	Paused     bool      `json:"paused"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// setWebhookPaused flips the paused flag on a subscription the caller owns.
+// It returns (nil, nil) when the subscription does not exist or belongs to
+// another user, so the handler can answer 404 without revealing which.
+var setWebhookPaused = func(ctx context.Context, id uuid.UUID, userAddr string, paused bool) (*WebhookPauseState, error) {
+	var st WebhookPauseState
+	err := db.Pool.QueryRow(ctx, `
+		UPDATE webhook_subscriptions
+		SET paused = $3, updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1 AND user_address = $2
+		RETURNING id, target_url, event_types, paused, updated_at
+	`, id, userAddr, paused).Scan(&st.ID, &st.URL, &st.EventTypes, &st.Paused, &st.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (h *APIHandler) handleSetWebhookPaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+
+	st, err := setWebhookPaused(r.Context(), id, userAddr, paused)
+	if err != nil {
+		internalError(w, r, "failed to update webhook", err)
+		return
+	}
+	if st == nil {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, st)
+}
+
+// HandlePauseWebhook stops deliveries for one of the caller's subscriptions
+// without deleting it (POST /webhooks/{id}/pause).
+func (h *APIHandler) HandlePauseWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleSetWebhookPaused(w, r, true)
+}
+
+// HandleResumeWebhook re-enables deliveries (POST /webhooks/{id}/resume).
+func (h *APIHandler) HandleResumeWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleSetWebhookPaused(w, r, false)
 }

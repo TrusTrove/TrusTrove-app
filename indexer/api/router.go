@@ -1,8 +1,8 @@
 package api
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -117,22 +117,19 @@ func RecoveryMiddleware() func(http.Handler) http.Handler {
 				if rvr := recover(); rvr != nil {
 					sentry.CurrentHub().Recover(rvr)
 
-					reqID := middleware.GetReqID(r.Context())
 					slog.Error("panic recovered in HTTP handler",
 						"error", fmt.Sprintf("%v", rvr),
 						"stack", string(debug.Stack()),
 						"method", r.Method,
 						"path", r.URL.Path,
-						"request_id", reqID,
+						"request_id", middleware.GetReqID(r.Context()),
 					)
 
 					w.Header().Set("Content-Type", "application/json")
-					w.Header().Set("X-Request-Id", reqID)
+					w.Header().Set("X-Request-Id", middleware.GetReqID(r.Context()))
 					w.WriteHeader(http.StatusInternalServerError)
-					_ = json.NewEncoder(w).Encode(map[string]interface{}{
-						"error":      "internal server error",
-						"request_id": reqID,
-					})
+					body, _ := json.Marshal(map[string]string{"error": "internal server error", "request_id": middleware.GetReqID(r.Context())})
+					_, _ = w.Write(body)
 				}
 			}()
 			next.ServeHTTP(w, r)
@@ -409,7 +406,8 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	// Global middleware
 	r.Use(middleware.RequestID)
 	r.Use(AccessLogMiddleware())
-	r.Use(indexermiddleware.PrometheusRouteDurationMiddleware())
+	r.Use(ErrorRequestIDMiddleware())
+	r.Use(indexermiddleware.PrometheusMiddleware)
 	r.Use(RecoveryMiddleware())
 	r.Use(TrustedProxyMiddleware(h.cfg.TrustedProxyCIDRs))
 	r.Use(CORSMiddleware(h.cfg.CORSAllowedOrigins))
@@ -444,6 +442,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		_, _ = w.Write([]byte(`{"status": "ok"}`))
 	})
 
+	// Readiness (503 while the indexer is sustainedly behind the chain). Kept
+	// separate from /health so liveness never depends on lag (issue #1261).
+	r.Get("/ready", h.HandleReady)
+
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {
 		r.Use(RateLimitMiddleware(rl))
@@ -456,6 +458,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.Get("/stats", h.HandleGetStats)
 		r.Get("/events", h.HandleGetEvents)
+		r.Get("/webhooks/event-types", h.HandleGetWebhookEventTypePreview)
 		r.Get("/transactions/{hash}", h.HandleGetEventsByTxHash)
 		r.Get("/invoices/by-document-hash/{hash}", h.HandleGetInvoicesByDocumentHash)
 		r.Get("/invoices/{id}/events", h.HandleGetInvoiceEvents)
@@ -464,7 +467,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/invoices/aging", h.HandleGetIssuerReceivablesAging)
 		r.Get("/parties/{address}/history", h.HandleGetPartyHistory)
 		r.Get("/pool/stats", h.HandleGetPoolStats)
-		r.Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get(exposureByIssuerSuccessor, h.HandleGetPoolExposureByIssuer)
+		r.With(DeprecatedRoute(legacyExposureByIssuerDeprecatedAt, legacyExposureByIssuerSunset, exposureByIssuerSuccessor)).
+			Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get("/ledger-gaps", h.HandleGetLedgerGaps)
 		r.Get("/pool/snapshots", h.HandleGetPoolSnapshots)
 		r.Get("/pool/position/{address}", h.HandleGetLPPosition)
 		r.Get("/pool/exposure/by-buyer", h.HandleGetPoolExposureByBuyer)
@@ -486,6 +492,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.With(indexermiddleware.InvoiceRateLimitMiddleware(invoiceLimiter)).Post("/invoices", h.HandleCreateInvoice)
 		r.Get("/invoices/export", h.HandleExportInvoices)
+		r.Get("/backfill/jobs/{id}", h.HandleGetBackfillJob)
 		r.Patch("/invoices/{id}/status", h.HandlePatchInvoiceStatus)
 
 		// Webhooks
@@ -494,9 +501,12 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/webhooks/{id}/deliveries", h.HandleGetWebhookDeliveries)
 		r.Get("/webhooks/{id}/audit", h.HandleGetWebhookAuditLogs)
 		r.Post("/webhooks/{id}/test", h.HandleTestWebhook)
+		r.Post("/webhooks/{id}/verify", h.HandleVerifyWebhook)
 		r.Post("/webhooks/{id}/deliveries/{deliveryId}/retry", h.HandleRetryWebhookDelivery)
 		r.Post("/webhooks/{id}/rotate-secret", h.HandleRotateWebhookSecret)
 		r.Delete("/webhooks/{id}", h.HandleDeleteWebhook)
+		r.Post("/webhooks/{id}/pause", h.HandlePauseWebhook)
+		r.Post("/webhooks/{id}/resume", h.HandleResumeWebhook)
 	})
 
 	return r, func() {

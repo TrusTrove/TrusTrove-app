@@ -371,6 +371,21 @@ export function useInvoiceActions() {
     },
   });
 
+  const expireListingMutation = useMutation({
+    mutationFn: async ({ invoiceId }: { invoiceId: string }) => {
+      if (!address) throw new Error("Wallet not connected");
+      const client = await getInvoiceClient();
+      return client.expireListing(invoiceId, address, address);
+    },
+    onSuccess: () => {
+      invalidateInvoiceQueries(queryClient, address);
+      showSuccessToast("Listing expired");
+    },
+    onError: (error) => {
+      handleMutationError(error, "Expire Listing Failed");
+    },
+  });
+
   return {
     createInvoice: createInvoiceMutation.mutateAsync,
     isCreating: createInvoiceMutation.isPending,
@@ -393,6 +408,9 @@ export function useInvoiceActions() {
     defaultInvoice: defaultInvoiceMutation.mutateAsync,
     isDefaulting: defaultInvoiceMutation.isPending,
     defaultError: defaultInvoiceMutation.error,
+    expireListing: expireListingMutation.mutateAsync,
+    isExpiring: expireListingMutation.isPending,
+    expireError: expireListingMutation.error,
   };
 }
 

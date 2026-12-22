@@ -24,14 +24,11 @@ var migrationNamePattern = regexp.MustCompile(`^(\d{3})_[a-z0-9_]+\.sql$`)
 // .gitkeep) are ignored.
 var migrationLookalikePattern = regexp.MustCompile(`^\d+_`)
 
-// knownDuplicateMigrations lists the only duplicate numbers tolerated, each
-// with the exact set of files allowed to share it. 009 is the collision
-// tracked in #880; its fix deletes or renumbers one of the two files, at which
-// point TestMigrationsDir_KnownDuplicatesStillPresent fails until this entry
-// is removed (#913). Do not add entries: renumber the newer migration instead.
-var knownDuplicateMigrations = map[string][]string{
-	"009": {"009_add_webhook_subscriptions.sql", "009_webhooks.sql"},
-}
+// knownDuplicateMigrations lists duplicate numbers that are tolerated, each
+// with the exact set of files allowed to share it. It is empty: the 002 and
+// 009 collisions are resolved (#336, #880, #1440), so every migration number
+// must be unique. Do not add entries: renumber the newer migration instead.
+var knownDuplicateMigrations = map[string][]string{}
 
 // validateMigrationNames selects the migration files from a directory listing
 // and checks that every one is named NNN_description.sql and that no two

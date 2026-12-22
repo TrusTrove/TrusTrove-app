@@ -44,6 +44,7 @@ type APIHandler struct {
 	getRecentEventsPageFn         func(context.Context, int, string, *db.EventCursor) ([]*db.EventLog, string, error)
 	getInvoiceEventsFn            func(context.Context, string) ([]*db.EventLog, error)
 	getIndexerWatermarkFn         func(context.Context) (*db.IndexerWatermark, error)
+	getLedgerGapsFn               func(context.Context) ([]db.LedgerGap, error)
 	getEventsByTxHashFn           func(context.Context, string) ([]*db.EventLog, error)
 	getProtocolStatsFn            func(context.Context) (*db.ProtocolStats, error)
 	patchInvoiceStatusFn          func(context.Context, string, string) error
@@ -63,7 +64,7 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid server seed: %w", err)
 	}
-	return &APIHandler{
+	h := &APIHandler{
 		cfg:             cfg,
 		serverKP:        kp,
 		respCache:       NewTTLCache(),
@@ -79,6 +80,7 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getRecentEventsPageFn:     db.GetRecentEventsPage,
 		getInvoiceEventsFn:        db.GetInvoiceEvents,
 		getIndexerWatermarkFn:     db.GetIndexerWatermark,
+		getLedgerGapsFn:           db.GetLedgerGaps,
 		getEventsByTxHashFn:       getEventsByTxHashFnDefault,
 		getProtocolStatsFn:        db.GetProtocolStats,
 		patchInvoiceStatusFn: func(ctx context.Context, id, status string) error {
@@ -107,7 +109,45 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 			return db.GetLPCashFlow(ctx, db.Pool, address, after, limit)
 		},
 		readContractFn: soroban.ReadContract,
-	}, nil
+	}
+
+	// Stamp every event response with the network the indexer is reading, so
+	// consumers get full provenance (network, contract, ledger, tx, event id).
+	np := cfg.NetworkPassphrase
+	h.getRecentEventsFn = stampEvents(h.getRecentEventsFn, np)
+	h.getInvoiceEventsFn = stampInvoiceEvents(h.getInvoiceEventsFn, np)
+	h.getEventsByTxHashFn = stampInvoiceEvents(h.getEventsByTxHashFn, np)
+	page := h.getRecentEventsPageFn
+	h.getRecentEventsPageFn = func(ctx context.Context, limit int, issuer string, after *db.EventCursor) ([]*db.EventLog, string, error) {
+		events, next, err := page(ctx, limit, issuer, after)
+		setNetworkPassphrase(events, np)
+		return events, next, err
+	}
+	return h, nil
+}
+
+func setNetworkPassphrase(events []*db.EventLog, passphrase string) {
+	for _, ev := range events {
+		if ev != nil {
+			ev.NetworkPassphrase = passphrase
+		}
+	}
+}
+
+func stampEvents(fn func(context.Context, int, string) ([]*db.EventLog, error), np string) func(context.Context, int, string) ([]*db.EventLog, error) {
+	return func(ctx context.Context, limit int, issuer string) ([]*db.EventLog, error) {
+		events, err := fn(ctx, limit, issuer)
+		setNetworkPassphrase(events, np)
+		return events, err
+	}
+}
+
+func stampInvoiceEvents(fn func(context.Context, string) ([]*db.EventLog, error), np string) func(context.Context, string) ([]*db.EventLog, error) {
+	return func(ctx context.Context, key string) ([]*db.EventLog, error) {
+		events, err := fn(ctx, key)
+		setNetworkPassphrase(events, np)
+		return events, err
+	}
 }
 
 func GetServerKeypair(seed string) (*keypair.Full, error) {
@@ -152,38 +192,26 @@ func httpErrorf(status int, format string, args ...interface{}) *httpError {
 // never reach the response body — operators correlate via the request ID and
 // the log entry instead.
 func internalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
-	reqID := middleware.GetReqID(r.Context())
 	slog.ErrorContext(r.Context(), msg,
 		"error", err,
-		"request_id", reqID,
+		"request_id", middleware.GetReqID(r.Context()),
 		"method", r.Method,
 		"path", r.URL.Path,
 	)
-	writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
-		"error":      msg,
-		"request_id": reqID,
-	})
+	http.Error(w, msg+" (request id: "+middleware.GetReqID(r.Context())+")", http.StatusInternalServerError)
 }
 
-// writeHTTPError serves err as a JSON error response containing the error message
-// and request ID, using the status code carried by an *httpError. Only httpError
-// values reach the client; any other error is a potential leak of backend
-// internals, so it is logged and answered with a generic 500 message instead of err.Error().
+// writeHTTPError serves err as a plain-text error response, using the status
+// code carried by an *httpError. Only httpError values reach the client; any
+// other error is a potential leak of backend internals, so it is logged and
+// answered with a generic 500 message instead of err.Error().
 func writeHTTPError(w http.ResponseWriter, r *http.Request, err error) {
 	var he *httpError
-	statusCode := http.StatusInternalServerError
-	msg := "internal server error"
 	if errors.As(err, &he) {
-		statusCode = he.status
-		msg = he.message
-	} else {
-	internalError(w, r, "internal server error", err)
+		http.Error(w, he.message, he.status)
+		return
 	}
-	reqID := middleware.GetReqID(r.Context())
-	writeJSON(w, statusCode, map[string]interface{}{
-		"error":      msg,
-		"request_id": reqID,
-	})
+	internalError(w, r, "internal server error", err)
 }
 
 func (h *APIHandler) ListenerHealth() *ListenerHealth {
@@ -193,6 +221,9 @@ func (h *APIHandler) ListenerHealth() *ListenerHealth {
 			pollInterval = time.Duration(h.cfg.IndexerPollIntervalMs) * time.Millisecond
 		}
 		h.listenerHealth = NewListenerHealth(pollInterval)
+		if h.cfg != nil {
+			h.listenerHealth.ConfigureLagGate(int64(h.cfg.IndexerMaxLedgerLag), h.cfg.IndexerLagSustain)
+		}
 	}
 	return h.listenerHealth
 }

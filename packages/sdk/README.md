@@ -1,0 +1,36 @@
+# @trusttrove/sdk
+
+TypeScript SDK for TrusTrove Decentralized Trade Finance on Stellar and Soroban.
+
+## Explorer URL Helper
+
+The SDK exports a network-aware explorer URL helper, `getExplorerUrl`, for generating safe Stellar Expert links for transactions, accounts, and contracts.
+
+### Usage
+
+```ts
+import { getExplorerUrl } from "@trusttrove/sdk";
+
+// Generate a testnet transaction link
+const txUrl = getExplorerUrl("testnet", "transaction", "1234567890abcdef");
+
+// Generate a mainnet account link
+const accountUrl = getExplorerUrl(
+  "mainnet",
+  "account",
+  "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+);
+
+// Generate a contract link with safe identifier encoding
+const contractUrl = getExplorerUrl(
+  "futurenet",
+  "contract",
+  "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+);
+```
+
+### Validation & Error Handling
+
+- **Supported Networks**: `mainnet`, `testnet`, `futurenet`, `pubnet`. Unsupported network names throw an error.
+- **Supported Item Types**: `transaction`, `account`, `contract`.
+- **Sanitization**: Identifiers are checked for emptiness and passed through `encodeURIComponent` to prevent injection.

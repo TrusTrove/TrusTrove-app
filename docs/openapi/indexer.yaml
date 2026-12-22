@@ -13,12 +13,6 @@ info:
     4. The indexer validates the signed challenge and returns a JWT.
     5. Protected endpoints use `Authorization: Bearer <jwt>`.
 
-    ## Subscription-Level Ordered Delivery
-
-    Integrators can opt in to strict event delivery ordering by setting `ordered_delivery: true` when creating a webhook subscription (`POST /webhooks`). When enabled:
-    - Events are delivered strictly in ascending indexed ledger order (`event_id`).
-    - If a delivery fails, subsequent events for that subscription are blocked until the failed delivery succeeds or reaches the retry limit, preserving the event sequence.
-
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -71,6 +65,62 @@ paths:
                     status: degraded
                     error: listener or database unavailable
 
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness check
+      description: Reports 503 when the database or listener is unavailable, or when the indexer has been more than `INDEXER_MAX_LEDGER_LAG` ledgers behind the chain tip for `INDEXER_LAG_SUSTAIN_SECONDS`. Unlike `/health` (liveness) it takes ledger lag into account.
+      security: []
+      responses:
+        "200":
+          description: Ready to serve traffic
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                ready:
+                  value:
+                    status: ready
+                    max_ledger_lag: 100
+                    ledger_lag: 2
+        "503":
+          description: Not ready (dependency unavailable or sustained ledger lag)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                lagging:
+                  value:
+                    status: unavailable
+                    reason: ledger lag above maximum
+                    max_ledger_lag: 100
+                    ledger_lag: 450
+
+  /ledger-gaps:
+    get:
+      tags: [Health]
+      summary: Gaps in indexed ledger ranges
+      description: Lists spans of ledgers that lie between processed ranges and were never indexed. A gap is cleared only after a successful backfill (`cmd/backfill`) covers it.
+      security: []
+      responses:
+        "200":
+          description: Gap count and list, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerGaps"
+              examples:
+                one_gap:
+                  value:
+                    gap_count: 1
+                    gaps:
+                      - from_ledger: 1200
+                        to_ledger: 1249
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /auth:
     get:
       tags: [Auth]
@@ -97,7 +147,7 @@ paths:
                     transaction: AAAAAgAAA...
                     network_passphrase: Test SDF Network ; September 2015
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/EnvelopeBadRequest"
     post:
       tags: [Auth]
       summary: Exchange signed SEP-10 challenge for JWT
@@ -126,9 +176,9 @@ paths:
                     token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
                     expires_in: 86400
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/EnvelopeBadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/EnvelopeUnauthorized"
 
   /events:
     get:
@@ -595,6 +645,36 @@ paths:
   /pool/exposure-by-issuer:
     get:
       tags: [Pool]
+      summary: Active pool exposure grouped by issuer (deprecated)
+      description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points. This path is deprecated in favour of `/pool/exposure/by-issuer` and keeps working until its Sunset date and every response carries `Deprecation`, `Sunset` and a successor `Link` header.
+      deprecated: true
+      security: []
+      responses:
+        "200":
+          description: Exposure rows ordered by active_principal desc, issuer asc
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
+            Deprecation:
+              $ref: "#/components/headers/Deprecation"
+            Sunset:
+              $ref: "#/components/headers/Sunset"
+            Link:
+              $ref: "#/components/headers/SuccessorLink"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PoolIssuerExposure"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /pool/exposure/by-issuer:
+    get:
+      tags: [Pool]
       summary: Active pool exposure grouped by issuer
       description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points.
       security: []
@@ -641,7 +721,19 @@ paths:
     get:
       tags: [Health]
       summary: Prometheus metrics
-      description: Exposes Prometheus-format metrics for the indexer service.
+      description: >-
+        Exposes Prometheus-format metrics for the indexer service. Webhook
+        delivery timing is exposed as the histograms
+        `trustrove_webhook_queue_age_seconds` (how long a delivery had been
+        due when an attempt finished) and
+        `trustrove_webhook_delivery_latency_seconds` (enqueue to attempt end),
+        both labelled only by `outcome` (`delivered`, `retried`,
+        `dead_lettered`); subscription URLs and secrets are never used as labels.
+        Request durations are exposed per route as
+        `trustrove_http_route_request_duration_seconds` with the bounded labels
+        `method` (standard verbs, otherwise `OTHER`), `route` (the matched route
+        template such as `/invoices/{id}`, or `unmatched`; never the raw path)
+        and `status` (response code).
       security: []
       responses:
         "200":
@@ -650,6 +742,41 @@ paths:
             text/plain:
               schema:
                 type: string
+
+  /backfill/jobs/{id}:
+    get:
+      tags: [Health]
+      summary: Get backfill job status
+      description: >-
+        Returns the durable state of a bounded backfill job started with the
+        `backfill` command: its ledger range, the current ledger, progress,
+        the last error, and whether it has completed. The endpoint is read-only
+        and never launches, resumes or retries a job.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Backfill job state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackfillJob"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
 
   /pool/snapshots:
     get:
@@ -796,11 +923,91 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /webhooks/event-types:
+    get:
+      tags: [Webhooks]
+      summary: Preview supported webhook event types
+      description: >-
+        Returns a sample envelope for each public event type plus an example of
+        the signature headers. Contains no live user data.
+      responses:
+        "200":
+          description: Event type previews
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_types:
+                    type: array
+                    items:
+                      type: object
+                  signature_example:
+                    type: object
+
+  /webhooks/{id}/pause:
+    post:
+      tags: [Webhooks]
+      summary: Pause webhook subscription
+      description: Stops deliveries for a subscription the caller owns without deleting it.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscription paused
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookPauseState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /webhooks/{id}/resume:
+    post:
+      tags: [Webhooks]
+      summary: Resume webhook subscription
+      description: Re-enables deliveries for a paused subscription the caller owns.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscription resumed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookPauseState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /webhooks:
     post:
       tags: [Webhooks]
       summary: Create webhook subscription
-      description: Creates a webhook subscription for the authenticated user address. Requires ownership verification challenge.
       security:
         - bearerAuth: []
       requestBody:
@@ -812,45 +1019,23 @@ paths:
               properties:
                 url:
                   type: string
-                  format: uri
-                            ordered_delivery:
+                event_types:
+                  type: array
+                  items:
+                    type: string
+                ordered_delivery:
                   type: boolean
-                  description: When true, events for this subscription are delivered strictly in indexed ledger order (event_id ascending), with failed deliveries blocking subsequent events until retried successfully.
+                  default: false
+                  description: >-
+                    Opt in to in-order delivery. The subscription's events are
+                    sent one at a time in indexed order and a failing delivery
+                    is retried before any later one is attempted; other
+                    subscriptions are not blocked.
       responses:
         '201':
-          description: Webhook created, challenge initiated
-  /webhooks/{id}/verify:
-    post:
-      tags: [Webhooks]
-      summary: Verify webhook destination ownership challenge
-      description: Submits the challenge token response or triggers re-verification to activate the webhook destination.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                challenge_response:
-                  type: string
-      responses:
-        '200':
-          description: Webhook destination verified and activated
-        '400':
-          $ref: "#/components/responses/BadRequest"
-        '401':
-          $ref: "#/components/responses/Unauthorized"
-        '404':
-          $ref: "#/components/responses/NotFound"
+          description: >-
+            Webhook created. It is unverified (`verified: false`) and receives
+            no deliveries until `POST /webhooks/{id}/verify` succeeds.
     get:
       tags: [Webhooks]
       summary: List webhook subscriptions
@@ -858,7 +1043,8 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: List of webhooks
+          description: >-
+            List of webhooks, each with `ordered_delivery` and `verified`.
   /webhooks/{id}:
     delete:
       tags: [Webhooks]
@@ -974,6 +1160,8 @@ paths:
       responses:
         '202':
           description: Test delivery queued
+        '409':
+          description: The destination is not verified yet (see `POST /webhooks/{id}/verify`)
           content:
             application/json:
               schema:
@@ -990,6 +1178,59 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         '404':
           $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/verify:
+    post:
+      tags: [Webhooks]
+      summary: Prove ownership of a webhook destination
+      description: >-
+        Sends a JSON body with `type` (`webhook.verification`),
+        `subscription_id` and `challenge` to the destination URL (5 second
+        timeout, redirects are not followed). The destination must answer 2xx
+        with JSON `{"challenge": "<the same token>"}`. The token is random,
+        stored server side and never returned by the API, so only the party
+        that controls the destination can complete the check. Unverified
+        subscriptions receive no deliveries and cannot queue test events (409).
+        Calling this on a verified subscription is a no-op.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Destination verified
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  verified: { type: boolean }
+                required: [id, verified]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '422':
+          description: The destination did not echo the challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  verified: { type: boolean }
+                  error: { type: string }
+                  detail: { type: string }
+                required: [id, verified, error]
         '429':
           $ref: "#/components/responses/RateLimited"
   /webhooks/{id}/deliveries/{deliveryId}/retry:
@@ -1100,6 +1341,22 @@ components:
         type: integer
         format: int64
 
+    Deprecation:
+      description: RFC 9745 deprecation date as `@<unix seconds>`.
+      schema:
+        type: string
+        example: "@1797897600"
+    Sunset:
+      description: RFC 8594 date after which the route may be removed.
+      schema:
+        type: string
+        example: Thu, 01 Jul 2027 00:00:00 GMT
+    SuccessorLink:
+      description: Link to the replacement route with `rel="successor-version"`.
+      schema:
+        type: string
+        example: </pool/exposure/by-issuer>; rel="successor-version"
+
   parameters:
     Limit:
       name: limit
@@ -1111,24 +1368,36 @@ components:
         maximum: 100
         default: 20
   responses:
+    EnvelopeBadRequest:
+      description: Bad request (problem-details envelope)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    EnvelopeUnauthorized:
+      description: Unauthorized (problem-details envelope)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     BadRequest:
       description: Bad request
       content:
-        application/json:
+        text/plain:
           schema:
-            $ref: "#/components/schemas/ErrorResponse"
+            type: string
     Unauthorized:
       description: Unauthorized
       content:
-        application/json:
+        text/plain:
           schema:
-            $ref: "#/components/schemas/ErrorResponse"
+            type: string
     NotFound:
       description: Resource not found
       content:
-        application/json:
+        text/plain:
           schema:
-            $ref: "#/components/schemas/ErrorResponse"
+            type: string
     RateLimited:
       description: Too many requests
       headers:
@@ -1137,20 +1406,102 @@ components:
           schema:
             type: integer
       content:
-        application/json:
+        text/plain:
           schema:
-            $ref: "#/components/schemas/ErrorResponse"
+            type: string
 
   schemas:
-    ErrorResponse:
+    ErrorEnvelope:
+      description: >-
+        Versioned problem-details error body. Used by the endpoints that have
+        been migrated (currently GET/POST /auth); other endpoints still return
+        plain-text errors.
       type: object
       properties:
-        error:
+        version:
+          type: string
+          example: "1.0"
+        code:
+          type: string
+          example: BAD_REQUEST
+        message:
           type: string
         request_id:
           type: string
-      required: [error, request_id]
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+      required: [version, code, message, request_id]
 
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+      required: [field, message]
+
+    WebhookPauseState:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        event_types:
+          type: array
+          items:
+            type: string
+        paused:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, url, event_types, paused, updated_at]
+    Error:
+      description: Plain-text error message (handlers use http.Error)
+      type: string
+
+    ReadyResponse:
+      type: object
+      required: [status, max_ledger_lag]
+      properties:
+        status:
+          type: string
+          enum: [ready, unavailable]
+        reason:
+          type: string
+        max_ledger_lag:
+          type: integer
+          format: int64
+          description: Configured maximum lag in ledgers; 0 means the lag gate is disabled.
+        ledger_lag:
+          type: integer
+          format: int64
+          description: Latest observed lag in ledgers; omitted until the listener has reported one.
+    LedgerGap:
+      type: object
+      required: [from_ledger, to_ledger]
+      properties:
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+    LedgerGaps:
+      type: object
+      required: [gap_count, gaps]
+      properties:
+        gap_count:
+          type: integer
+        gaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerGap"
     HealthResponse:
       type: object
       properties:
@@ -1232,6 +1583,50 @@ components:
         - next_attempt_at
         - created_at
         - updated_at
+
+    BackfillJob:
+      type: object
+      description: >-
+        Durable state of one bounded backfill run. `progress` is the fraction of
+        the range already processed (0 to 1); `current_ledger` is the last
+        ledger applied (one below `from_ledger` before the first event).
+      properties:
+        id:
+          type: integer
+          format: int64
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+        current_ledger:
+          type: integer
+          format: int32
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+        status:
+          type: string
+          enum: [running, completed, failed]
+        completed:
+          type: boolean
+        last_error:
+          type: string
+          nullable: true
+          description: Truncated error message of the failure, if any.
+        started_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required: [id, from_ledger, to_ledger, current_ledger, progress, status, completed, last_error, started_at, updated_at, completed_at]
 
     WebhookAuditLog:
       type: object
@@ -1447,6 +1842,9 @@ components:
           type: integer
         event_id:
           type: string
+        network_passphrase:
+          type: string
+          description: Stellar network the event was indexed from.
         contract_id:
           type: string
         ledger:

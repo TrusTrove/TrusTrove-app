@@ -19,6 +19,31 @@ import (
 // cannot stall event indexing indefinitely. 20 ledgers is ~100s.
 const maxConfirmationDepth = 20
 
+// Accepted ranges for the numeric settings that used to fall back silently to
+// their defaults when mistyped (issue #939). Out-of-range values are rejected
+// by LoadConfig instead of being accepted or ignored.
+const (
+	minPollIntervalMs = 100
+	maxPollIntervalMs = 3_600_000 // 1 hour
+	minJWTExpiryHours = 1
+	maxJWTExpiryHours = 720 // 30 days
+	minRateLimitRPS   = 1
+	maxRateLimitRPS   = 100_000
+)
+
+// parseBoundedInt parses an integer environment value and checks it against
+// [min, max]. The error names the variable and the offending value.
+func parseBoundedInt(name, raw string, min, max int) (int, error) {
+	val, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q is not a whole number (expected an integer between %d and %d)", name, raw, min, max)
+	}
+	if val < min || val > max {
+		return 0, fmt.Errorf("%s=%d is out of range (expected an integer between %d and %d)", name, val, min, max)
+	}
+	return val, nil
+}
+
 type Config struct {
 	StellarNetwork           string
 	HorizonURL               string
@@ -34,6 +59,8 @@ type Config struct {
 	APIPort                  string
 	IndexerPollIntervalMs    int
 	IndexerConfirmationDepth int
+	IndexerMaxLedgerLag      int
+	IndexerLagSustain        time.Duration
 	JWTSecret                string
 	JWTSecretGenerated       bool
 	JWTExpiryHours           int
@@ -105,13 +132,21 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	pollIntervalMsStr := os.Getenv("INDEXER_POLL_INTERVAL_MS")
-	pollIntervalMs := 5000
-	if pollIntervalMsStr != "" {
-		if val, err := strconv.Atoi(pollIntervalMsStr); err == nil {
-			pollIntervalMs = val
+	var invalid []string
+	boundedInt := func(name string, def, min, max int) int {
+		raw := strings.TrimSpace(os.Getenv(name))
+		if raw == "" {
+			return def
 		}
+		val, err := parseBoundedInt(name, raw, min, max)
+		if err != nil {
+			invalid = append(invalid, err.Error())
+			return def
+		}
+		return val
 	}
+
+	pollIntervalMs := boundedInt("INDEXER_POLL_INTERVAL_MS", 5000, minPollIntervalMs, maxPollIntervalMs)
 
 	// Reorg buffer for the event listener (issue #882). Clamped so a typo
 	// cannot stall indexing indefinitely; 0 explicitly opts out of the buffer.
@@ -131,13 +166,26 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	jwtExpiryHoursStr := os.Getenv("JWT_EXPIRY_HOURS")
-	jwtExpiryHours := 24
-	if jwtExpiryHoursStr != "" {
-		if val, err := strconv.Atoi(jwtExpiryHoursStr); err == nil {
-			jwtExpiryHours = val
+	// Readiness lag gate (issue #1261): /ready fails once ledger lag stays above
+	// INDEXER_MAX_LEDGER_LAG for INDEXER_LAG_SUSTAIN_SECONDS. 0 disables the gate.
+	maxLedgerLag := 100
+	if v := strings.TrimSpace(os.Getenv("INDEXER_MAX_LEDGER_LAG")); v != "" {
+		if val, err := strconv.Atoi(v); err != nil || val < 0 {
+			slog.Warn("INDEXER_MAX_LEDGER_LAG must be a non-negative integer; using default", "default", maxLedgerLag)
+		} else {
+			maxLedgerLag = val
 		}
 	}
+	lagSustain := 60 * time.Second
+	if v := strings.TrimSpace(os.Getenv("INDEXER_LAG_SUSTAIN_SECONDS")); v != "" {
+		if val, err := strconv.Atoi(v); err != nil || val < 0 {
+			slog.Warn("INDEXER_LAG_SUSTAIN_SECONDS must be a non-negative integer; using default", "default", int(lagSustain/time.Second))
+		} else {
+			lagSustain = time.Duration(val) * time.Second
+		}
+	}
+
+	jwtExpiryHours := boundedInt("JWT_EXPIRY_HOURS", 24, minJWTExpiryHours, maxJWTExpiryHours)
 
 	apiPort := strings.TrimSpace(os.Getenv("API_PORT"))
 	if apiPort == "" {
@@ -177,12 +225,7 @@ func LoadConfig() (*Config, error) {
 		trustedProxyList = append(trustedProxyList, cidr)
 	}
 
-	rateLimitRPS := 10
-	if rateLimitStr := os.Getenv("RATE_LIMIT_RPS"); rateLimitStr != "" {
-		if val, err := strconv.Atoi(rateLimitStr); err == nil && val > 0 {
-			rateLimitRPS = val
-		}
-	}
+	rateLimitRPS := boundedInt("RATE_LIMIT_RPS", 10, minRateLimitRPS, maxRateLimitRPS)
 
 	invoiceRateLimit := 5
 	if limitStr := os.Getenv("INVOICE_RATE_LIMIT"); limitStr != "" {
@@ -223,6 +266,8 @@ func LoadConfig() (*Config, error) {
 		APIPort:                  apiPort,
 		IndexerPollIntervalMs:    pollIntervalMs,
 		IndexerConfirmationDepth: confirmationDepth,
+		IndexerMaxLedgerLag:      maxLedgerLag,
+		IndexerLagSustain:        lagSustain,
 		JWTSecret:                jwtSecret,
 		JWTSecretGenerated:       jwtSecretGenerated,
 		JWTExpiryHours:           jwtExpiryHours,
@@ -236,6 +281,10 @@ func LoadConfig() (*Config, error) {
 		ServerSeedGenerated:      serverSeedGenerated,
 		SentryDSN:                strings.TrimSpace(os.Getenv("SENTRY_DSN")),
 		MetricsToken:             strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
+	}
+
+	if len(invalid) > 0 {
+		return nil, fmt.Errorf("invalid environment variables: %s; see docs/developer-guide/environment-variables.md", strings.Join(invalid, "; "))
 	}
 
 	if len(missing) > 0 {
