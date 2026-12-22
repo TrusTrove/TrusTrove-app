@@ -1,7 +1,7 @@
 /**
  * Represents the lifecycle status of an invoice in the factoring system.
  */
-export type * from './indexer';
+export type * from './indexer.js';
 
 export type InvoiceStatus =
   | "Created"
