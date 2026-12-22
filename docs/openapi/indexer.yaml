@@ -65,22 +65,59 @@ paths:
                     status: degraded
                     error: listener or database unavailable
 
-  /auth/session:
+  /ready:
     get:
-      tags: [Auth]
-      summary: Introspect auth session
-      description: Returns token subject, issued-at, expiry, and network for the caller's valid bearer token.
-      security:
-        - bearerAuth: []
+      tags: [Health]
+      summary: Readiness check
+      description: Reports 503 when the database or listener is unavailable, or when the indexer has been more than `INDEXER_MAX_LEDGER_LAG` ledgers behind the chain tip for `INDEXER_LAG_SUSTAIN_SECONDS`. Unlike `/health` (liveness) it takes ledger lag into account.
+      security: []
       responses:
         "200":
-          description: Active session info
+          description: Ready to serve traffic
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthSessionResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                ready:
+                  value:
+                    status: ready
+                    max_ledger_lag: 100
+                    ledger_lag: 2
+        "503":
+          description: Not ready (dependency unavailable or sustained ledger lag)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+              examples:
+                lagging:
+                  value:
+                    status: unavailable
+                    reason: ledger lag above maximum
+                    max_ledger_lag: 100
+                    ledger_lag: 450
+
+  /ledger-gaps:
+    get:
+      tags: [Health]
+      summary: Gaps in indexed ledger ranges
+      description: Lists spans of ledgers that lie between processed ranges and were never indexed. A gap is cleared only after a successful backfill (`cmd/backfill`) covers it.
+      security: []
+      responses:
+        "200":
+          description: Gap count and list, oldest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerGaps"
+              examples:
+                one_gap:
+                  value:
+                    gap_count: 1
+                    gaps:
+                      - from_ledger: 1200
+                        to_ledger: 1249
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -142,6 +179,36 @@ paths:
           $ref: "#/components/responses/EnvelopeBadRequest"
         "401":
           $ref: "#/components/responses/EnvelopeUnauthorized"
+
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Introspect the current bearer token
+      description: >-
+        Returns the subject (Stellar address), issued-at time, expiry and
+        network of the bearer token used for the request, so clients do not have
+        to decode untrusted claims themselves. Missing, malformed, tampered and
+        expired tokens return 401. The token itself is never echoed back.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Validated token claims
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+              examples:
+                session:
+                  value:
+                    subject: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+                    issued_at: 1767225600
+                    expiry: 1767312000
+                    network: Test SDF Network ; September 2015
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /events:
     get:
@@ -608,6 +675,36 @@ paths:
   /pool/exposure-by-issuer:
     get:
       tags: [Pool]
+      summary: Active pool exposure grouped by issuer (deprecated)
+      description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points. This path is deprecated in favour of `/pool/exposure/by-issuer` and keeps working until its Sunset date and every response carries `Deprecation`, `Sunset` and a successor `Link` header.
+      deprecated: true
+      security: []
+      responses:
+        "200":
+          description: Exposure rows ordered by active_principal desc, issuer asc
+          headers:
+            X-Indexer-Ledger:
+              $ref: "#/components/headers/XIndexerLedger"
+            X-Indexer-Ledger-Closed-At:
+              $ref: "#/components/headers/XIndexerLedgerClosedAt"
+            Deprecation:
+              $ref: "#/components/headers/Deprecation"
+            Sunset:
+              $ref: "#/components/headers/Sunset"
+            Link:
+              $ref: "#/components/headers/SuccessorLink"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PoolIssuerExposure"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /pool/exposure/by-issuer:
+    get:
+      tags: [Pool]
       summary: Active pool exposure grouped by issuer
       description: Returns active funded principal grouped by issuer for Funded/Active/Confirmed invoices, with deterministic ordering and share of total in basis points.
       security: []
@@ -654,7 +751,14 @@ paths:
     get:
       tags: [Health]
       summary: Prometheus metrics
-      description: Exposes Prometheus-format metrics for the indexer service.
+      description: >-
+        Exposes Prometheus-format metrics for the indexer service. Webhook
+        delivery timing is exposed as the histograms
+        `trustrove_webhook_queue_age_seconds` (how long a delivery had been
+        due when an attempt finished) and
+        `trustrove_webhook_delivery_latency_seconds` (enqueue to attempt end),
+        both labelled only by `outcome` (`delivered`, `retried`,
+        `dead_lettered`); subscription URLs and secrets are never used as labels.
       security: []
       responses:
         "200":
@@ -663,6 +767,41 @@ paths:
             text/plain:
               schema:
                 type: string
+
+  /backfill/jobs/{id}:
+    get:
+      tags: [Health]
+      summary: Get backfill job status
+      description: >-
+        Returns the durable state of a bounded backfill job started with the
+        `backfill` command: its ledger range, the current ledger, progress,
+        the last error, and whether it has completed. The endpoint is read-only
+        and never launches, resumes or retries a job.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Backfill job state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackfillJob"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
 
   /pool/snapshots:
     get:
@@ -1161,6 +1300,22 @@ components:
         type: integer
         format: int64
 
+    Deprecation:
+      description: RFC 9745 deprecation date as `@<unix seconds>`.
+      schema:
+        type: string
+        example: "@1797897600"
+    Sunset:
+      description: RFC 8594 date after which the route may be removed.
+      schema:
+        type: string
+        example: Thu, 01 Jul 2027 00:00:00 GMT
+    SuccessorLink:
+      description: Link to the replacement route with `rel="successor-version"`.
+      schema:
+        type: string
+        example: </pool/exposure/by-issuer>; rel="successor-version"
+
   parameters:
     Limit:
       name: limit
@@ -1269,6 +1424,43 @@ components:
       description: Plain-text error message (handlers use http.Error)
       type: string
 
+    ReadyResponse:
+      type: object
+      required: [status, max_ledger_lag]
+      properties:
+        status:
+          type: string
+          enum: [ready, unavailable]
+        reason:
+          type: string
+        max_ledger_lag:
+          type: integer
+          format: int64
+          description: Configured maximum lag in ledgers; 0 means the lag gate is disabled.
+        ledger_lag:
+          type: integer
+          format: int64
+          description: Latest observed lag in ledgers; omitted until the listener has reported one.
+    LedgerGap:
+      type: object
+      required: [from_ledger, to_ledger]
+      properties:
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+    LedgerGaps:
+      type: object
+      required: [gap_count, gaps]
+      properties:
+        gap_count:
+          type: integer
+        gaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerGap"
     HealthResponse:
       type: object
       properties:
@@ -1301,12 +1493,30 @@ components:
           type: integer
       required: [token, expires_in]
 
+    AuthSessionResponse:
+      type: object
+      properties:
+        subject:
+          type: string
+          description: Stellar address the token was issued to.
+        issued_at:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token was issued; 0 if the claim is absent.
+        expiry:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token expires; 0 if the claim is absent.
+        network:
+          type: string
+          description: Network passphrase the indexer is configured for.
+      required: [subject, issued_at, expiry, network]
+
     WebhookDeliveryAttempt:
       type: object
       description: >-
-        Redacted delivery row. Destination URL and signing secret are
-        intentionally absent. Payloads are archived immutably at enqueue time
-        so retries send identical signed bytes across attempts.
+        Redacted delivery row. Destination URL, signing secret, and payload are
+        intentionally absent.
       properties:
         id:
           type: integer
@@ -1351,6 +1561,50 @@ components:
         - next_attempt_at
         - created_at
         - updated_at
+
+    BackfillJob:
+      type: object
+      description: >-
+        Durable state of one bounded backfill run. `progress` is the fraction of
+        the range already processed (0 to 1); `current_ledger` is the last
+        ledger applied (one below `from_ledger` before the first event).
+      properties:
+        id:
+          type: integer
+          format: int64
+        from_ledger:
+          type: integer
+          format: int32
+        to_ledger:
+          type: integer
+          format: int32
+        current_ledger:
+          type: integer
+          format: int32
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+        status:
+          type: string
+          enum: [running, completed, failed]
+        completed:
+          type: boolean
+        last_error:
+          type: string
+          nullable: true
+          description: Truncated error message of the failure, if any.
+        started_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required: [id, from_ledger, to_ledger, current_ledger, progress, status, completed, last_error, started_at, updated_at, completed_at]
 
     WebhookAuditLog:
       type: object
@@ -1456,9 +1710,6 @@ components:
       properties:
         id:
           type: string
-        status:
-          type: string
-          enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
           description: Hexadecimal BytesN<32> invoice identifier.
           pattern: "^[0-9a-fA-F]{64}$"
         issuer:
@@ -1476,6 +1727,10 @@ components:
           format: int64
         status:
           type: string
+          description: >-
+            Lifecycle state. The indexer database enforces this exact set with the
+            `invoices_status_check` constraint, so no other value is ever persisted.
+            Migration 028 logs any pre-existing rows outside this set.
           enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
         created_at:
           type: integer

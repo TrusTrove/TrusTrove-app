@@ -64,7 +64,15 @@ func AuthMiddleware(jwtSecret string) func(http.Handler) http.Handler {
 				return
 			}
 
-			ctx := WithUserAddress(r.Context(), sub)
+			session := TokenSession{Subject: sub}
+			if iat, ok := claims["iat"].(float64); ok {
+				session.IssuedAt = int64(iat)
+			}
+			if exp, ok := claims["exp"].(float64); ok {
+				session.Expiry = int64(exp)
+			}
+
+			ctx := WithTokenSession(WithUserAddress(r.Context(), sub), session)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -439,6 +447,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		_, _ = w.Write([]byte(`{"status": "ok"}`))
 	})
 
+	// Readiness (503 while the indexer is sustainedly behind the chain). Kept
+	// separate from /health so liveness never depends on lag (issue #1261).
+	r.Get("/ready", h.HandleReady)
+
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {
 		r.Use(RateLimitMiddleware(rl))
@@ -460,7 +472,10 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/invoices/aging", h.HandleGetIssuerReceivablesAging)
 		r.Get("/parties/{address}/history", h.HandleGetPartyHistory)
 		r.Get("/pool/stats", h.HandleGetPoolStats)
-		r.Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get(exposureByIssuerSuccessor, h.HandleGetPoolExposureByIssuer)
+		r.With(DeprecatedRoute(legacyExposureByIssuerDeprecatedAt, legacyExposureByIssuerSunset, exposureByIssuerSuccessor)).
+			Get("/pool/exposure-by-issuer", h.HandleGetPoolExposureByIssuer)
+		r.Get("/ledger-gaps", h.HandleGetLedgerGaps)
 		r.Get("/pool/snapshots", h.HandleGetPoolSnapshots)
 		r.Get("/pool/position/{address}", h.HandleGetLPPosition)
 		r.Get("/pool/exposure/by-buyer", h.HandleGetPoolExposureByBuyer)
@@ -482,6 +497,8 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.With(indexermiddleware.InvoiceRateLimitMiddleware(invoiceLimiter)).Post("/invoices", h.HandleCreateInvoice)
 		r.Get("/invoices/export", h.HandleExportInvoices)
+		r.Get("/auth/session", h.HandleGetAuthSession)
+		r.Get("/backfill/jobs/{id}", h.HandleGetBackfillJob)
 		r.Patch("/invoices/{id}/status", h.HandlePatchInvoiceStatus)
 
 		// Webhooks

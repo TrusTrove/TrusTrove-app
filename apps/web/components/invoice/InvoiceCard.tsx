@@ -7,6 +7,11 @@ import { InvoiceStatus } from "./InvoiceStatus";
 import { VerificationBadge } from "./VerificationBadge";
 import type { VerificationState } from "./VerificationBadge";
 import { useInvoiceActions } from "@/hooks/useInvoices";
+import {
+  getListingExpiryWindowSeconds,
+  isListingStale,
+  type InvoiceWithListedAt,
+} from "@/lib/listingExpiry";
 import { Button } from "@/components/ui/button";
 import { useWalletStore } from "@/store/wallet";
 import { useProfile } from "@/hooks/useProfile";
@@ -47,7 +52,9 @@ export const InvoiceCard = React.memo(function InvoiceCard({
     confirmDelivery,
     repayInvoice,
     defaultInvoice,
+    expireListing,
   } = useInvoiceActions();
+  const expiryWindow = getListingExpiryWindowSeconds();
   const { request: requestConfirmation } = useConfirmDialogStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -109,6 +116,11 @@ export const InvoiceCard = React.memo(function InvoiceCard({
   const isOverdue = secondsRemaining < 0;
 
   const showActions = !!address;
+  const isStaleListing = isListingStale(
+    invoice as InvoiceWithListedAt,
+    expiryWindow,
+    nowSecs,
+  );
 
   // Derive per-invoice verification state from attestation fields
   const verificationState: VerificationState =
@@ -159,6 +171,15 @@ export const InvoiceCard = React.memo(function InvoiceCard({
           <InvoiceStatus status={invoice.status} />
         </div>
       </div>
+
+      {isStaleListing && (
+        <p
+          role="status"
+          className="mb-3 text-[10px] font-bold font-mono uppercase tracking-wider text-rose-700 dark:text-rose-400"
+        >
+          Listing expired
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-4 mb-4">
         <div>
@@ -356,7 +377,27 @@ export const InvoiceCard = React.memo(function InvoiceCard({
             </div>
           )}
 
-          {invoice.status === "Listed" && role === "lp" && (
+          {isStaleListing && (
+            <Button
+              className="w-full font-bold uppercase tracking-wider text-xs rounded py-2 bg-rose-600 hover:bg-rose-700 text-white"
+              onClick={() => {
+                requestConfirmation({
+                  label: "Expire Listing",
+                  invoiceId: invoice.id,
+                  fn: () =>
+                    handleAction(
+                      () => expireListing({ invoiceId: invoice.id }),
+                      "Failed to expire listing",
+                    ),
+                });
+              }}
+              disabled={loading}
+            >
+              {loading ? "EXPIRING ON-CHAIN..." : "EXPIRE LISTING"}
+            </Button>
+          )}
+
+          {invoice.status === "Listed" && !isStaleListing && role === "lp" && (
             <Button
               className={`w-full font-bold uppercase tracking-wider text-xs rounded py-2 flex items-center justify-center gap-1.5 transition-all ${
                 isVerified

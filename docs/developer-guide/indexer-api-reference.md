@@ -15,9 +15,31 @@ Health check. Returns 200 if the indexer is running.
 
 Returns 503 with `{"status": "degraded", "error": "..."}` when the listener or database is unavailable.
 
+`/health` is a liveness check and ignores ledger lag, so an indexer that is catching up is not restarted.
+
+## GET /ready
+
+Readiness check for load balancers. Returns 200 when the database and listener are healthy and the indexer is not sustainedly behind the chain.
+
+```json
+{ "status": "ready", "max_ledger_lag": 100, "ledger_lag": 2 }
+```
+
+Returns 503 with `"status": "unavailable"` when a dependency check fails, or when lag has stayed above `INDEXER_MAX_LEDGER_LAG` (default 100 ledgers) for `INDEXER_LAG_SUSTAIN_SECONDS` (default 60). A short spike does not fail readiness, and `INDEXER_MAX_LEDGER_LAG=0` disables the lag check. `ledger_lag` is omitted until the listener has reported a value. Lag is the distance between the chain tip reported by Soroban RPC and the ledger the listener has processed up to.
+
+## GET /ledger-gaps
+
+Lists ledgers the indexer skipped. The listener records each ledger range it finishes processing; a hole between two ranges is a gap.
+
+```json
+{ "gap_count": 1, "gaps": [{ "from_ledger": 1200, "to_ledger": 1249 }] }
+```
+
+Both bounds are inclusive. A gap is cleared only by a successful backfill that covers it (`go run ./cmd/backfill --from-ledger 1200 --to-ledger 1249` from `indexer/`); a failed or partial backfill leaves the uncovered ledgers listed. `gaps` is an empty array when there are none.
+
 ## GET /metrics
 
-Prometheus-format metrics for the indexer service. No JWT required.
+Prometheus-format metrics for the indexer service. No JWT required. Webhook delivery timing is exposed as the histograms `trustrove_webhook_queue_age_seconds` and `trustrove_webhook_delivery_latency_seconds`, labelled only by `outcome` (`delivered`, `retried`, `dead_lettered`).
 
 ## Error responses
 
@@ -84,7 +106,7 @@ Returns current pool statistics aggregated from indexed events.
 }
 ```
 
-## GET /pool/exposure-by-issuer
+## GET /pool/exposure/by-issuer
 
 Returns active funded principal grouped by issuer for `Funded`, `Active`, and `Confirmed` invoices.
 
@@ -101,6 +123,8 @@ Returns active funded principal grouped by issuer for `Funded`, `Active`, and `C
 
 Rows are ordered by `active_principal DESC, issuer ASC`. `active_principal` is an exact decimal string (stroops) and `share_of_total_bps` is an integer share of total active principal.
 
+> **Deprecated route:** `/pool/exposure-by-issuer` is the old name of this endpoint. It returns the same body and is deprecated; see [Deprecation policy](#deprecation-policy).
+
 ## GET /pool/position/:address
 
 Returns the LP position for a given Stellar address.
@@ -114,9 +138,27 @@ Returns the LP position for a given Stellar address.
 }
 ```
 
+## Deprecation policy
+
+When a route or response field is renamed or removed, the old name keeps working until a published sunset date, at least six months after it is deprecated. Every response from a deprecated route carries:
+
+| Header                                                      | Meaning                                                                                                  |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `Deprecation: @1797897600`                                  | When the route was deprecated, as `@<unix seconds>` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) |
+| `Sunset: Thu, 01 Jul 2027 00:00:00 GMT`                     | When it may be removed ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594))                              |
+| `Link: </pool/exposure/by-issuer>; rel="successor-version"` | The replacement                                                                                          |
+
+Currently deprecated:
+
+| Deprecated                     | Replacement                                    | Deprecated on | Sunset     |
+| ------------------------------ | ---------------------------------------------- | ------------- | ---------- |
+| `GET /pool/exposure-by-issuer` | `GET /pool/exposure/by-issuer` (same response) | 2026-12-22    | 2027-07-01 |
+
+Clients should watch for the `Deprecation` header and move to the successor before the sunset date. The replacement route sends none of these headers.
+
 ## Read response watermark
 
-Read endpoints that expose indexed state (`/events`, `/invoices`, `/invoices/{id}`, `/invoices/{id}/events`, `/pool/stats`, `/pool/exposure-by-issuer`, `/stats`) include:
+Read endpoints that expose indexed state (`/events`, `/invoices`, `/invoices/{id}`, `/invoices/{id}/events`, `/pool/stats`, `/pool/exposure/by-issuer`, `/stats`) include:
 
 - `X-Indexer-Ledger`: latest processed ledger known by the indexer
 - `X-Indexer-Ledger-Closed-At`: Unix seconds close time for that ledger (when known)
@@ -181,6 +223,24 @@ Requests a SEP-10 authentication challenge for a Stellar account. No JWT require
 {
   "transaction": "AAAAAgAAA...",
   "network_passphrase": "Test SDF Network ; September 2015"
+}
+```
+
+## GET /auth/session
+
+Returns the claims of the bearer token used for the request, so clients can
+show the signed-in address and expiry without decoding the JWT themselves.
+Requires `Authorization: Bearer <token>`; missing, malformed, tampered or
+expired tokens return `401`. The token is never echoed back.
+
+**Response:**
+
+```json
+{
+  "subject": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "issued_at": 1767225600,
+  "expiry": 1767312000,
+  "network": "Test SDF Network ; September 2015"
 }
 ```
 
@@ -274,6 +334,28 @@ Returns the most recent indexed Soroban events, newest first. No JWT required.
 
 `invoice_issuer` is resolved from the `invoices` table and is omitted when the
 event does not refer to an indexed invoice.
+
+## GET /backfill/jobs/:id
+
+Reports the durable state of a bounded backfill job. Every run of the `backfill` command (`go run ./cmd/backfill --from-ledger N --to-ledger M` from `indexer/`) records a row in `backfill_jobs`, updated as events are applied. Requires a bearer token. The endpoint only reads: it never launches, resumes or retries a job.
+
+```json
+{
+  "id": 3,
+  "from_ledger": 101,
+  "to_ledger": 200,
+  "current_ledger": 150,
+  "progress": 0.5,
+  "status": "running",
+  "completed": false,
+  "last_error": null,
+  "started_at": "2026-01-02T03:04:05Z",
+  "updated_at": "2026-01-02T03:05:00Z",
+  "completed_at": null
+}
+```
+
+`status` is `running`, `completed` or `failed`. `last_error` holds the (truncated) error of a failed run. `400` is returned for a non-positive or non-numeric id, `401` without a valid token and `404` for an unknown job.
 
 ## GET /pool/snapshots
 

@@ -39,10 +39,18 @@ func main() {
 	}
 	defer db.Pool.Close()
 
-	slog.Info("Starting backfill", "fromLedger", *fromLedger, "toLedger", *toLedger)
-	eventListener := listener.NewEventListener(cfg, nil, nil)
-	if err := eventListener.BackfillRange(ctx, int32(*fromLedger), int32(*toLedger)); err != nil {
-		log.Fatalf("Backfill failed: %v", err)
+	job, err := db.CreateBackfillJob(ctx, db.Pool, int32(*fromLedger), int32(*toLedger))
+	if err != nil {
+		log.Fatalf("Failed to record backfill job: %v", err)
 	}
-	slog.Info("Backfill complete", "fromLedger", *fromLedger, "toLedger", *toLedger)
+	slog.Info("Starting backfill", "jobId", job.ID, "fromLedger", *fromLedger, "toLedger", *toLedger)
+
+	eventListener := listener.NewEventListener(cfg, nil, nil)
+	err = runTrackedBackfill(ctx, dbJobStore{}, job.ID, eventListener.SetBackfillProgress, func() error {
+		return eventListener.BackfillRange(ctx, int32(*fromLedger), int32(*toLedger))
+	})
+	if err != nil {
+		log.Fatalf("Backfill failed (job %d): %v", job.ID, err)
+	}
+	slog.Info("Backfill complete", "jobId", job.ID, "fromLedger", *fromLedger, "toLedger", *toLedger)
 }

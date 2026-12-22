@@ -67,3 +67,25 @@ func (h *APIHandler) HandlePostAuth(w http.ResponseWriter, r *http.Request) {
 		"token": token,
 	})
 }
+
+// GET /auth/session
+//
+// Introspects the caller's bearer token so clients can show the signed-in
+// address and expiry without decoding untrusted claims themselves. The route
+// sits behind AuthMiddleware, which already rejects missing, malformed,
+// tampered and expired tokens with 401, so this handler only reports the claims
+// the middleware validated. The token itself is never echoed back.
+func (h *APIHandler) HandleGetAuthSession(w http.ResponseWriter, r *http.Request) {
+	session, ok := GetTokenSession(r.Context())
+	if !ok {
+		writeErrorResponse(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "missing token session", nil)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"subject":   session.Subject,
+		"issued_at": session.IssuedAt,
+		"expiry":    session.Expiry,
+		"network":   h.cfg.NetworkPassphrase,
+	})
+}
