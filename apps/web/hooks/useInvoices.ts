@@ -8,6 +8,7 @@ import {
   PaginatedInvoices,
 } from "@/lib/api";
 import { useWalletStore } from "@/store/wallet";
+import { DEFAULT_EXPIRY_WINDOW_SECONDS } from "@/lib/listingExpiry";
 import { showSuccessToast } from "@/lib/toast";
 import { createErrorHandler } from "@/lib/errors";
 import { useTokenAllowance } from "./useTokenAllowance";
@@ -371,6 +372,21 @@ export function useInvoiceActions() {
     },
   });
 
+  const expireListingMutation = useMutation({
+    mutationFn: async ({ invoiceId }: { invoiceId: string }) => {
+      if (!address) throw new Error("Wallet not connected");
+      const client = await getInvoiceClient();
+      return client.expireListing(invoiceId, address, address);
+    },
+    onSuccess: () => {
+      invalidateInvoiceQueries(queryClient, address);
+      showSuccessToast("Listing expired");
+    },
+    onError: (error) => {
+      handleMutationError(error, "Expire Listing Failed");
+    },
+  });
+
   return {
     createInvoice: createInvoiceMutation.mutateAsync,
     isCreating: createInvoiceMutation.isPending,
@@ -393,7 +409,28 @@ export function useInvoiceActions() {
     defaultInvoice: defaultInvoiceMutation.mutateAsync,
     isDefaulting: defaultInvoiceMutation.isPending,
     defaultError: defaultInvoiceMutation.error,
+    expireListing: expireListingMutation.mutateAsync,
+    isExpiring: expireListingMutation.isPending,
+    expireError: expireListingMutation.error,
   };
+}
+
+/**
+ * Reads the contract's listing expiry window (seconds), falling back to
+ * DEFAULT_EXPIRY_WINDOW_SECONDS until it loads or when no wallet is connected.
+ */
+export function useExpiryWindow(): number {
+  const address = useWalletStore((s) => s.address);
+  const { data } = useQuery({
+    queryKey: ["expiry-window", address],
+    enabled: !!address,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      const { InvoiceClient } = await import("@trusttrove/sdk");
+      return new InvoiceClient(invoiceContractID).getExpiryWindow(address!);
+    },
+  });
+  return data ?? DEFAULT_EXPIRY_WINDOW_SECONDS;
 }
 
 export function useCreateInvoice() {

@@ -203,7 +203,8 @@
           "active": "Active (Shipped)",
           "confirmed": "Confirmed (Delivered)",
           "repaid": "Repaid (Settled)",
-          "defaulted": "Defaulted"
+          "defaulted": "Defaulted",
+          "expired": "Expired (Listing Lapsed)"
         }
       },
       "minValue": {
