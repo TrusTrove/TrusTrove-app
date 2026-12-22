@@ -5,6 +5,25 @@ import { renderWithProviders } from "@/test-utils/renderWithProviders";
 import { InvoiceClient } from "@trusttrove/sdk";
 import { useWalletStore } from "@/store/wallet";
 
+// The supported-asset picker is backed by a react-query contract read; the
+// form tests exercise option handling with a deterministic list instead of a
+// Soroban RPC round trip. The contract-address-valued entry also lets the
+// create-path test assert that a contract-picked asset reaches POST /invoices.
+vi.mock("@/hooks/useSupportedAssets", () => ({
+  useSupportedAssets: () => ({
+    options: [
+      {
+        value: "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+        label: "USDC",
+        code: "USDC",
+      },
+      { value: "XLM", label: "XLM", code: "XLM" },
+    ],
+    isLoading: false,
+    isFallback: false,
+  }),
+}));
+
 vi.mock("@trusttrove/sdk", () => ({
   configureSDK: vi.fn(),
   InvoiceClient: vi.fn(function () {
@@ -364,5 +383,78 @@ describe("InvoiceForm Component Boundary Tests", () => {
     await waitFor(() => {
       expect(screen.getAllByText(/cancelled/i).length).toBeGreaterThan(0);
     });
+  });
+
+  // #1490: the picker's contract-backed entry must reach POST /invoices as
+  // the funding asset, so creation uses the SAC contract address the pool
+  // contract reported rather than a hardcoded asset code.
+  it("sends the chosen funding asset's contract address to the create call", async () => {
+    const CONTRACT_ASSET =
+      "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS";
+    const createBodies: Array<Record<string, unknown>> = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/invoices") && init?.method === "POST") {
+        createBodies.push(
+          JSON.parse(String(init.body)) as Record<string, unknown>,
+        );
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            invoice_id: "inv-asset",
+            transaction_hash: "0xhash",
+            status: "Created",
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+
+    renderWithProviders(<InvoiceForm />);
+
+    const assetSelect = screen.getByLabelText(/^asset$/i) as HTMLSelectElement;
+    fireEvent.change(assetSelect, { target: { value: CONTRACT_ASSET } });
+    expect(assetSelect.value).toBe(CONTRACT_ASSET);
+
+    const buyerInput = screen.getByPlaceholderText(/stellar public key/i);
+    fireEvent.change(buyerInput, {
+      target: {
+        value: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      },
+    });
+    const faceValueInput = screen.getByPlaceholderText(/50,000\.00/i);
+    fireEvent.change(faceValueInput, { target: { value: "1500" } });
+    fireEvent.change(screen.getByPlaceholderText(/sha-256 document hash/i), {
+      target: { value: "abc123hash" },
+    });
+    const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
+    const nextWeek = new Date();
+    nextWeek.setDate(nextWeek.getDate() + 10);
+    fireEvent.change(dateInput, {
+      target: { value: nextWeek.toISOString().split("T")[0] },
+    });
+
+    // Immediate listing needs a connected wallet; disable it so the test
+    // exercises the create payload alone.
+    fireEvent.click(
+      screen.getByLabelText(/list for immediate lp financing at creation/i),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /review financing terms/i }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("create-invoice-submit")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("create-invoice-submit"));
+
+    await waitFor(() => {
+      expect(createBodies).toHaveLength(1);
+    });
+    expect(createBodies[0].asset).toBe(CONTRACT_ASSET);
+    expect(createBodies[0].buyer).toBe(
+      "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    );
   });
 });

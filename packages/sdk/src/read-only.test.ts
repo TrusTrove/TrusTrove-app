@@ -31,6 +31,9 @@ describe("createReadOnlyClient", () => {
     expect(typeof readers.invoice.getByStatus).toBe("function");
     expect(typeof readers.pool.getStats).toBe("function");
     expect(typeof readers.pool.getLPPosition).toBe("function");
+    expect(typeof readers.pool.getUtilizationRate).toBe("function");
+    expect(typeof readers.pool.getSupportedAssets).toBe("function");
+    expect(typeof readers.pool.getAssetMetadata).toBe("function");
     expect(typeof readers.escrow.getLocked).toBe("function");
     expect(typeof readers.token.allowance).toBe("function");
     expect(typeof readers.agentRegistry.getAgent).toBe("function");
@@ -51,7 +54,11 @@ describe("createReadOnlyClient", () => {
 
   it("exposes no write methods at the type level", () => {
     expectTypeOf<keyof ReadOnlyPoolClient>().toEqualTypeOf<
-      "getStats" | "getLPPosition" | "getUtilizationRate"
+      | "getStats"
+      | "getLPPosition"
+      | "getUtilizationRate"
+      | "getSupportedAssets"
+      | "getAssetMetadata"
     >();
     // @ts-expect-error deposit is not part of the read-only client type.
     expectTypeOf<ReadOnlyClients["pool"]>().not.toHaveProperty("deposit");
