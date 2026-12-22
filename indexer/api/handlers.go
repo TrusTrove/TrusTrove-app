@@ -55,6 +55,7 @@ type APIHandler struct {
 	getPoolExposureByBuyerFn      func(context.Context, int64) (*db.BuyerExposureResponse, error)
 	getPoolMaturityLadderFn       func(context.Context, int64) (*db.MaturityLadderResponse, error)
 	getLPCashFlowFn               func(context.Context, string, *db.LPCashFlowCursor, int) (*db.LPCashFlowResponse, error)
+	getLedgerGapsFn               func(context.Context) ([]db.LedgerGap, error)
 	readContractFn                func(ctx context.Context, rpcURL string, contractID string, method string, args []xdr.ScVal, serverKP *keypair.Full) (xdr.ScVal, error)
 }
 
@@ -105,6 +106,9 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		},
 		getLPCashFlowFn: func(ctx context.Context, address string, after *db.LPCashFlowCursor, limit int) (*db.LPCashFlowResponse, error) {
 			return db.GetLPCashFlow(ctx, db.Pool, address, after, limit)
+		},
+		getLedgerGapsFn: func(ctx context.Context) ([]db.LedgerGap, error) {
+			return db.GetGaps(ctx, db.Pool)
 		},
 		readContractFn: soroban.ReadContract,
 	}
@@ -233,4 +237,83 @@ func (h *APIHandler) CheckHealth(ctx context.Context) error {
 		return fmt.Errorf("listener is not healthy")
 	}
 	return nil
+}
+
+// NewRouter wires up all sub-routers and returns a ready-to-serve chi.Router.
+func NewRouter(h *APIHandler) (*chi.Mux, func()) {
+	mux := chi.NewMux()
+
+	// Global middleware
+	mux.Use(middleware.RequestID)
+	mux.Use(middleware.Logger)
+	mux.Use(middleware.Recoverer)
+
+	// Health & readiness
+	mux.Get("/health", handleHealth(h))
+	mux.Get("/ready", handleReady(h))
+
+	// Ledger gap detection (Issue #1270)
+	mux.Route("/v1/ledger-gaps", func(r chi.Router) {
+		r.Use(middleware.BasicAuth(map[string]string{
+			h.cfg.MonitorUsername: h.cfg.MonitorPassword,
+		}))
+		r.Get("/count", handleLedgerGapCount(h))
+		r.Get("/list", handleLedgerGapList(h))
+	})
+
+	cleanup := func() {}
+	return mux, cleanup
+}
+
+// handleLedgerGapCount returns the current number of unfilled ledger gaps.
+func handleLedgerGapCount(h *APIHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		gaps, err := h.getLedgerGapsFn(r.Context())
+		if err != nil {
+			internalError(w, r, "failed to fetch ledger gaps", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"count":   len(gaps),
+			"gaps":    gaps,
+			"message": "gaps will be cleared after successful backfill",
+		})
+	}
+}
+
+// handleLedgerGapList returns the full list of unfilled ledger gaps.
+func handleLedgerGapList(h *APIHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		gaps, err := h.getLedgerGapsFn(r.Context())
+		if err != nil {
+			internalError(w, r, "failed to fetch ledger gaps", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"gaps":   gaps,
+			"total":  len(gaps),
+			"message": "each gap will be cleared after successful backfill",
+		})
+	}
+}
+
+// handleHealth returns a simple liveness check.
+func handleHealth(h *APIHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+// handleReady checks readiness: DB connectivity and listener health.
+func handleReady(h *APIHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+
+		if err := h.CheckHealth(ctx); err != nil {
+			http.Error(w, "not ready: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	}
 }

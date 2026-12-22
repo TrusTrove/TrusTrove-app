@@ -1,0 +1,39 @@
+openapi: 3.0.3
+info:
+  title: TrusTrove Indexer API
+  version: 1.0.0
+  description: API for TrusTrove Indexer with readiness gates, gap tracking, and deprecation headers.
+paths:
+  /health/ready:
+    get:
+      summary: Indexer Readiness Check
+      description: Evaluates ledger lag and returns 503 if the indexer is behind.
+      responses:
+        '200':
+          description: Indexer is ready and within acceptable ledger lag.
+        '503':
+          description: Indexer is unready due to excessive ledger lag.
+  /api/v1/invoices:
+    get:
+      summary: List Invoices
+      description: Retrieve invoices. Legacy fields trigger deprecation and sunset headers.
+      headers:
+        Deprecation:
+          description: Indicates the field or route is deprecated.
+          schema:
+            type: string
+        Sunset:
+          description: Date when the deprecated route or field will be removed.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Successfully retrieved invoice list.
+  /api/v1/gaps:
+    get:
+      summary: Get Ledger Gaps
+      description: Returns recorded ledger gaps and current gap counter.
+      responses:
+        '200':
+          description: List of gaps and count.

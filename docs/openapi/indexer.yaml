@@ -32,6 +32,36 @@ security:
   - bearerAuth: []
 
 paths:
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness check
+      security: []
+      responses:
+        "200":
+          description: Indexer is ready and within lag limits
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  network_ledger:
+                    type: integer
+                  indexed_ledger:
+                    type: integer
+        "503":
+          description: Indexer is unavailable due to database lag or connection error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  error:
+                    type: string
   /health:
     get:
       tags: [Health]
