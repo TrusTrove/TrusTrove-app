@@ -142,17 +142,17 @@ Returns the LP position for a given Stellar address.
 
 When a route or response field is renamed or removed, the old name keeps working until a published sunset date, at least six months after it is deprecated. Every response from a deprecated route carries:
 
-| Header | Meaning |
-| --- | --- |
-| `Deprecation: @1797897600` | When the route was deprecated, as `@<unix seconds>` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) |
-| `Sunset: Thu, 01 Jul 2027 00:00:00 GMT` | When it may be removed ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) |
-| `Link: </pool/exposure/by-issuer>; rel="successor-version"` | The replacement |
+| Header                                                      | Meaning                                                                                                  |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `Deprecation: @1797897600`                                  | When the route was deprecated, as `@<unix seconds>` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) |
+| `Sunset: Thu, 01 Jul 2027 00:00:00 GMT`                     | When it may be removed ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594))                              |
+| `Link: </pool/exposure/by-issuer>; rel="successor-version"` | The replacement                                                                                          |
 
 Currently deprecated:
 
-| Deprecated | Replacement | Deprecated on | Sunset |
-| --- | --- | --- | --- |
-| `GET /pool/exposure-by-issuer` | `GET /pool/exposure/by-issuer` (same response) | 2026-12-22 | 2027-07-01 |
+| Deprecated                     | Replacement                                    | Deprecated on | Sunset     |
+| ------------------------------ | ---------------------------------------------- | ------------- | ---------- |
+| `GET /pool/exposure-by-issuer` | `GET /pool/exposure/by-issuer` (same response) | 2026-12-22    | 2027-07-01 |
 
 Clients should watch for the `Deprecation` header and move to the successor before the sunset date. The replacement route sends none of these headers.
 
