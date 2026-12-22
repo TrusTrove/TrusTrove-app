@@ -214,9 +214,15 @@ func (h *APIHandler) HandleGetEvents(w http.ResponseWriter, r *http.Request) {
 func (h *APIHandler) HandleGetPoolSnapshots(w http.ResponseWriter, r *http.Request) {
 	limit := 100
 	if s := r.URL.Query().Get("limit"); s != "" {
-		if parsed, err := strconv.Atoi(s); err == nil && parsed > 0 && parsed <= 500 {
-			limit = parsed
+		parsed, err := strconv.Atoi(s)
+		if err != nil || parsed < 1 {
+			http.Error(w, "invalid limit parameter: must be a positive integer", http.StatusBadRequest)
+			return
 		}
+		if parsed > 500 {
+			parsed = 500
+		}
+		limit = parsed
 	}
 
 	asset := r.URL.Query().Get("asset")
