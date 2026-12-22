@@ -167,7 +167,7 @@ export const invoiceStatusTransitionMap: ReadonlyMap<
  */
 export function allowedActions(
   status: InvoiceStatus,
-  role: "issuer" | "buyer",
+  _role: "issuer" | "buyer",
 ): string[] {
   const roleSpecific: string[] = [];
 

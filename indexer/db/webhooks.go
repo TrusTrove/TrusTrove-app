@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+
 // WebhookSubscription represents a webhook subscription in the database.
 type WebhookSubscription struct {
 	ID                    uuid.UUID  `json:"id"`
@@ -24,7 +25,8 @@ type WebhookSubscription struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
 }
-
+// WebhookSubscription represents a webhook subscription in the database.
+// WebhookSubscription unified in webhook.go or webhooks.go
 // DefaultClaimLockTTL is how long ClaimPendingDeliveries holds a row for a
 // single attempt. It must stay well above the delivery worker's HTTP timeout so
 // an in-flight attempt is never handed to a second worker, while still

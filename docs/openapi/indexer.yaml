@@ -790,6 +790,24 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /webhooks/event-types:
+    get:
+      summary: Preview supported webhook event types and sample payloads
+      description: Returns sample payloads for each supported public event type with signature fields and no live user data.
+      responses:
+        '200':
+          description: Successful response with event type previews and signature instructions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_types:
+                    type: array
+                    items:
+                      type: object
+                  signature_example:
+                    type: object
   /webhooks:
     post:
       tags: [Webhooks]
@@ -1075,21 +1093,21 @@ components:
     BadRequest:
       description: Bad request
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorEnvelope"
     Unauthorized:
       description: Unauthorized
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorEnvelope"
     NotFound:
       description: Resource not found
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorEnvelope"
     RateLimited:
       description: Too many requests
       headers:
@@ -1098,14 +1116,42 @@ components:
           schema:
             type: integer
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorEnvelope"
 
   schemas:
-    Error:
-      description: Plain-text error message (handlers use http.Error)
-      type: string
+    ErrorEnvelope:
+      type: object
+      properties:
+        version:
+          type: string
+          example: "1.0"
+        code:
+          type: string
+          example: "BAD_REQUEST"
+        message:
+          type: string
+          example: "invalid request parameters"
+        request_id:
+          type: string
+          example: "req_abc123"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+      required: [version, code, message, request_id]
+
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+          example: "buyer"
+        message:
+          type: string
+          example: "invalid Stellar address"
+      required: [field, message]
 
     HealthResponse:
       type: object
@@ -1403,10 +1449,14 @@ components:
           type: integer
         event_id:
           type: string
+        network_passphrase:
+          type: string
         contract_id:
           type: string
         ledger:
           type: integer
+        transaction_hash:
+          type: string
         ledger_closed_at:
           type: integer
           format: int64
@@ -1420,7 +1470,7 @@ components:
           description: >-
             Issuer of the invoice named in `data.invoice_id`. Absent when the
             event does not refer to an indexed invoice.
-      required: [id, event_id, contract_id, ledger, ledger_closed_at, event_type, data]
+      required: [id, event_id, network_passphrase, contract_id, ledger, transaction_hash, ledger_closed_at, event_type, data]
 
     ProtocolStats:
       type: object
