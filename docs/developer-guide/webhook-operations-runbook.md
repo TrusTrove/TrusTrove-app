@@ -221,7 +221,6 @@ Latency histograms on `GET /metrics` (seconds, labelled only by `outcome` = `del
 - `trustrove_webhook_queue_age_seconds` - how long a delivery had been due (`next_attempt_at`) when the attempt finished. A rising value means the worker is not keeping up with the queue.
 - `trustrove_webhook_delivery_latency_seconds` - end-to-end time from the delivery row being enqueued (`created_at`) to the attempt finishing. Retried deliveries add a sample per attempt, so a healthy queue shows `delivered` latency near the poll interval and a queue that is hours late shows it in the upper buckets.
 
-
 Alert on a rising `dead_lettered` rate, a sustained `retried` rate, or a cluster
 of `last_status = 401` / `403` (usually a secret mismatch) or `5xx` (receiver
 failure).
