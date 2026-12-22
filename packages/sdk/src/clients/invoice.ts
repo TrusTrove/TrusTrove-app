@@ -124,6 +124,44 @@ export class InvoiceClient extends BaseContractClient {
   }
 
   /**
+   * Expires a stale listing on-chain. Permissionless: any caller may expire a
+   * listing once `listed_at + get_expiry_window()` has passed.
+   * Side effect: the invoice status transitions to `Expired`.
+   *
+   * @param invoiceIdHex - The invoice ID as a 32-byte hex string.
+   * @param callerAddress - The Stellar address passed to the contract as `caller`.
+   * @param signerPublicKey - The Stellar public key that will sign the transaction.
+   * @returns `true` when the transaction succeeds on-chain.
+   * @throws If the listing has not yet expired, the simulation fails, or on-chain submission errors.
+   */
+  async expireListing(
+    invoiceIdHex: string,
+    callerAddress: string,
+    signerPublicKey: string,
+  ): Promise<boolean> {
+    const args = [
+      xdr.ScVal.scvBytes(Buffer.from(invoiceIdHex, "hex")),
+      new Address(callerAddress).toScVal(),
+    ];
+    return this.writeContract("expire_listing", args, signerPublicKey).then(
+      () => true,
+    );
+  }
+
+  /**
+   * Reads the listing expiry window (seconds) from the contract.
+   * This is a read-only (simulated) call.
+   *
+   * @param signerPublicKey - The Stellar public key used to simulate the read call.
+   * @returns The expiry window in seconds.
+   */
+  async getExpiryWindow(signerPublicKey: string): Promise<number> {
+    return this.readContract("get_expiry_window", [], signerPublicKey, (val) =>
+      Number(scValToNative(val)),
+    );
+  }
+
+  /**
    * Marks an invoice as shipped on-chain.
    * Side effect: the invoice status transitions to `Active`.
    *

@@ -9,7 +9,7 @@ import (
 // MaxInvoiceAmount is the largest token amount an invoice may carry: the
 // maximum signed 128-bit integer (2^127 - 1), the widest value a Soroban token
 // contract can represent. The same bound is enforced in the database by
-// migration 024.
+// migration 026.
 var MaxInvoiceAmount = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1))
 
 // ErrInvalidInvoiceAmount is returned when an invoice amount is not a whole,

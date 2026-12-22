@@ -71,9 +71,9 @@ func TestUpdateInvoiceFundedRejectsInvalidAmount(t *testing.T) {
 }
 
 // TestAmountBoundsMigrationReportsBeforeActivating checks the structure of
-// migration 024: bad historical rows are reported, then constraints are added.
+// migration 026: bad historical rows are reported, then constraints are added.
 func TestAmountBoundsMigrationReportsBeforeActivating(t *testing.T) {
-	raw, err := os.ReadFile("migrations/024_add_invoice_amount_bounds.sql")
+	raw, err := os.ReadFile("migrations/026_add_invoice_amount_bounds.sql")
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}

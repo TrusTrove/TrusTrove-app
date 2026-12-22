@@ -160,6 +160,7 @@ type EventListener struct {
 	getCheckpointFn            func(context.Context) (int32, error)
 	getLatestProcessedLedgerFn func(context.Context) (int32, error)
 	upsertCheckpointFn         func(context.Context, int32) error
+	recordLedgerRangeFn        func(ctx context.Context, start, end int32) error
 	areEventsProcessedFn       func(context.Context, []string) (map[string]bool, error)
 	getLedgerHashFn            func(context.Context, int32) (string, error)
 
@@ -207,6 +208,7 @@ func NewEventListener(cfg *config.Config, health *api.ListenerHealth, dispatcher
 		getCheckpointFn:            db.GetCheckpoint,
 		getLatestProcessedLedgerFn: db.GetLatestProcessedLedger,
 		upsertCheckpointFn:         db.UpsertCheckpoint,
+		recordLedgerRangeFn:        db.RecordLedgerRange,
 		areEventsProcessedFn:       db.AreEventsProcessed,
 	}
 	l.getLedgerHashFn = l.getLedgerHash
@@ -405,6 +407,7 @@ func (l *EventListener) Start(ctx context.Context) error {
 					l.health.MarkStarted()
 				}
 			}
+			l.recordProcessedRange(ctx, currentLedger, nextLedger-1)
 			currentLedger = nextLedger
 
 			// Remember the header hash of the ledger this checkpoint resumes
@@ -439,8 +442,25 @@ func (l *EventListener) BackfillRange(ctx context.Context, startLedger, endLedge
 		l.cfg.PoolContractID == "" && l.cfg.EscrowContractID == "") {
 		return fmt.Errorf("cannot backfill without a configured contract ID")
 	}
-	_, err := l.pollEventsRange(ctx, startLedger, endLedger)
-	return err
+	if _, err := l.pollEventsRange(ctx, startLedger, endLedger); err != nil {
+		return err
+	}
+	// Only a successful backfill records the range, which is what clears a
+	// ledger gap (issue #1270).
+	l.recordProcessedRange(ctx, startLedger, endLedger)
+	return nil
+}
+
+// recordProcessedRange stores the ledgers [start, end] as fully processed so
+// GET /ledger-gaps can report holes between ranges. A storage failure is
+// logged but never stops indexing: the gap list is diagnostic.
+func (l *EventListener) recordProcessedRange(ctx context.Context, start, end int32) {
+	if l.recordLedgerRangeFn == nil || start <= 0 || end < start {
+		return
+	}
+	if err := l.recordLedgerRangeFn(ctx, start, end); err != nil {
+		slog.Error("Failed to record processed ledger range", "from", start, "to", end, "error", err)
+	}
 }
 
 func (l *EventListener) pollEventsRange(ctx context.Context, startLedger, endLedger int32) (next int32, err error) {
@@ -627,6 +647,9 @@ func (l *EventListener) observeLedgerMetrics(latestLedger, nextLedger int32) {
 		lag = 0
 	}
 	api.LedgerLag.Set(float64(lag))
+	if l.health != nil {
+		l.health.ObserveLag(int64(lag))
+	}
 }
 
 // confirmationDepth is how many ledgers behind the RPC tip an event's ledger

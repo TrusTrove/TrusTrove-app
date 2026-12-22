@@ -41,24 +41,38 @@ func TestMigrationsDir_NamesAreValid(t *testing.T) {
 	}
 }
 
-// TestMigrationsDir_KnownDuplicatesStillPresent makes the 009 exception
-// expire: once #880 deletes or renumbers one of the pair, this fails until the
-// knownDuplicateMigrations entry is removed.
-func TestMigrationsDir_KnownDuplicatesStillPresent(t *testing.T) {
-	present := make(map[string]bool)
-	for _, name := range migrationsDirNames(t) {
-		present[name] = true
+// TestKnownDuplicateMigrationsEmpty guards against re-adding a duplicate-number
+// exception: every migration number must be unique.
+func TestKnownDuplicateMigrationsEmpty(t *testing.T) {
+	if len(knownDuplicateMigrations) != 0 {
+		t.Fatalf("knownDuplicateMigrations must be empty, got %v", knownDuplicateMigrations)
 	}
-	for number, files := range knownDuplicateMigrations {
-		if len(files) < 2 {
-			t.Errorf("knownDuplicateMigrations[%q] lists %d file(s); an exception needs at least two", number, len(files))
+}
+
+// TestMigrationsDir_WebhookEndpointsDropped checks that no migration creates
+// the orphaned webhook_endpoints table and that one drops it from existing
+// databases.
+func TestMigrationsDir_WebhookEndpointsDropped(t *testing.T) {
+	var dropped bool
+	for _, name := range migrationsDirNames(t) {
+		if !strings.HasSuffix(name, ".sql") {
+			continue
 		}
-		for _, file := range files {
-			if !present[file] {
-				t.Errorf("knownDuplicateMigrations[%q] lists %s, which is no longer in indexer/db/migrations: "+
-					"the duplicate is resolved, so remove the %q entry from knownDuplicateMigrations", number, file, number)
-			}
+		body, err := os.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
 		}
+		sql := strings.ToLower(string(body))
+		if strings.Contains(sql, "create table if not exists webhook_endpoints") ||
+			strings.Contains(sql, "create table webhook_endpoints") {
+			t.Errorf("%s still creates webhook_endpoints", name)
+		}
+		if strings.Contains(sql, "drop table if exists webhook_endpoints") {
+			dropped = true
+		}
+	}
+	if !dropped {
+		t.Error("no migration drops webhook_endpoints")
 	}
 }
 
@@ -162,47 +176,11 @@ func TestValidateMigrationNames(t *testing.T) {
 	}
 }
 
-func TestValidateMigrationNames_KnownDuplicate(t *testing.T) {
-	pair := knownDuplicateMigrations["009"]
-	if len(pair) != 2 {
-		t.Skip("no 009 exception configured")
+func TestValidateMigrationNames_RejectsFormer009Pair(t *testing.T) {
+	_, err := validateMigrationNames([]string{"009_add_webhook_subscriptions.sql", "009_webhooks.sql"})
+	if err == nil || !strings.Contains(err.Error(), "duplicate migration number 009") {
+		t.Fatalf("expected duplicate 009 error, got %v", err)
 	}
-
-	t.Run("the exact allowlisted pair is accepted", func(t *testing.T) {
-		got, err := validateMigrationNames([]string{pair[1], "008_x.sql", pair[0], "010_y.sql"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		want := []string{"008_x.sql", pair[0], pair[1], "010_y.sql"}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	})
-
-	t.Run("a third file with the same number is rejected", func(t *testing.T) {
-		_, err := validateMigrationNames([]string{pair[0], pair[1], "009_another.sql"})
-		if err == nil || !strings.Contains(err.Error(), "duplicate migration number 009") ||
-			!strings.Contains(err.Error(), "009_another.sql") {
-			t.Fatalf("expected duplicate 009 error naming 009_another.sql, got %v", err)
-		}
-	})
-
-	t.Run("a different pair at the same number is rejected", func(t *testing.T) {
-		_, err := validateMigrationNames([]string{pair[0], "009_another.sql"})
-		if err == nil || !strings.Contains(err.Error(), "duplicate migration number 009") {
-			t.Fatalf("expected duplicate 009 error, got %v", err)
-		}
-	})
-
-	t.Run("duplicates at other numbers are rejected", func(t *testing.T) {
-		_, err := validateMigrationNames([]string{pair[0], pair[1], "010_a.sql", "010_b.sql"})
-		if err == nil || !strings.Contains(err.Error(), "duplicate migration number 010: 010_a.sql, 010_b.sql") {
-			t.Fatalf("expected duplicate 010 error, got %v", err)
-		}
-		if strings.Contains(err.Error(), "number 009") {
-			t.Errorf("allowlisted 009 pair reported: %v", err)
-		}
-	})
 }
 
 // --- checkMigrationSequence ---
