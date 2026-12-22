@@ -251,7 +251,9 @@ func CreateWebhookDelivery(ctx context.Context, q Querier, subscriptionID uuid.U
 // CreateWebhookDeliveryVersioned persists the serialized payload and its event
 // version at enqueue time. Both are stored once and never rewritten, so every
 // retry signs and sends exactly the same bytes (only the delivery timestamp
-// header changes), even if the underlying invoice has since changed.
+// header changes), even if the underlying invoice has since changed. The
+// payload column is JSONB, which normalises key order and spacing once at
+// insert; the stored bytes are stable from then on.
 func CreateWebhookDeliveryVersioned(ctx context.Context, q Querier, subscriptionID uuid.UUID, eventType, eventID string, payload []byte, eventVersion string) error {
 	if eventVersion == "" {
 		eventVersion = DefaultWebhookEventVersion

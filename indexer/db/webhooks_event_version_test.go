@@ -1,10 +1,11 @@
 package db
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"reflect"
 	"testing"
-
-	"github.com/google/uuid"
 )
 
 func TestPayloadEventVersion(t *testing.T) {
@@ -63,23 +64,41 @@ func TestCreateWebhookDeliveryVersioned_PersistsImmutablePayload(t *testing.T) {
 	}
 
 	var (
-		subID   uuid.UUID
 		payload []byte
 		version string
 		count   int
 	)
-	row := Pool.QueryRow(ctx, `SELECT subscription_id, payload, event_version, COUNT(*) OVER ()
-		FROM webhook_deliveries WHERE subscription_id = $1 AND event_id = 'evt_immutable'`, sub.ID)
-	if err := row.Scan(&subID, &payload, &version, &count); err != nil {
-		t.Fatalf("scan delivery: %v", err)
+	read := func() {
+		t.Helper()
+		row := Pool.QueryRow(ctx, `SELECT payload, event_version, COUNT(*) OVER ()
+			FROM webhook_deliveries WHERE subscription_id = $1 AND event_id = 'evt_immutable'`, sub.ID)
+		if err := row.Scan(&payload, &version, &count); err != nil {
+			t.Fatalf("scan delivery: %v", err)
+		}
 	}
+	read()
 	if count != 1 {
 		t.Errorf("delivery rows = %d, want 1", count)
 	}
-	if string(payload) != string(original) {
-		t.Errorf("payload = %s, want original bytes %s", payload, original)
+	// The payload column is JSONB, which normalises key order and spacing once,
+	// at insert time; what matters is that the stored document is the original
+	// one and never changes afterwards.
+	var got, want map[string]any
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatalf("stored payload is not JSON: %v", err)
+	}
+	if err := json.Unmarshal(original, &want); err != nil {
+		t.Fatalf("original payload is not JSON: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("payload = %s, want the original document %s", payload, original)
 	}
 	if version != "1.0" {
 		t.Errorf("event_version = %q, want 1.0", version)
+	}
+	first := append([]byte(nil), payload...)
+	read()
+	if !bytes.Equal(first, payload) {
+		t.Errorf("payload bytes changed between reads: %s vs %s", first, payload)
 	}
 }

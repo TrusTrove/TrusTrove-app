@@ -1,5 +1,5 @@
 import React from "react";
-import type { AssetType } from "@/lib/assets";
+import type { AssetType } from "@/types";
 import {
   computeSettlement,
   formatExactAmount,

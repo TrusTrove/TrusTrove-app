@@ -1,5 +1,5 @@
 import { STROOP_DIVISOR } from "@/lib/assets";
-import type { AssetType } from "@/lib/assets";
+import type { AssetType } from "@/types";
 
 const BPS_DENOMINATOR = 10_000n;
 const STROOP_SCALE = BigInt(STROOP_DIVISOR);
