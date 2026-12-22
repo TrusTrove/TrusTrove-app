@@ -32,6 +32,8 @@
 | `API_PORT`                               | Backend only       | Indexer HTTP port (fallback: `PORT`)     | `8080`                                               |
 | `INDEXER_POLL_INTERVAL_MS`               | Backend only       | Soroban event poll interval              | `5000`                                               |
 | `INDEXER_CONFIRMATION_DEPTH`             | Backend only       | Reorg buffer; ledgers behind tip (0=off) | `3`                                                  |
+| `INDEXER_MAX_LEDGER_LAG`                 | Backend only       | Ledger lag that fails `/ready` once sustained (0=off) | `100`                                           |
+| `INDEXER_LAG_SUSTAIN_SECONDS`            | Backend only       | Seconds lag must stay above the max before `/ready` fails | `60`                                        |
 | `JWT_SECRET`                             | Backend only       | Secret for JWT signing                   | `your-secret-here`                                   |
 | `JWT_EXPIRY_HOURS`                       | Backend only       | JWT token expiry                         | `24`                                                 |
 | `ALLOWED_ORIGINS`                        | Backend only       | Allowed CORS origins for the indexer API | `https://trustrove.vercel.app,http://localhost:3000` |

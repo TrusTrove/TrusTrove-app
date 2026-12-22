@@ -34,6 +34,8 @@ type Config struct {
 	APIPort                  string
 	IndexerPollIntervalMs    int
 	IndexerConfirmationDepth int
+	IndexerMaxLedgerLag      int
+	IndexerLagSustain        time.Duration
 	JWTSecret                string
 	JWTSecretGenerated       bool
 	JWTExpiryHours           int
@@ -131,6 +133,25 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
+	// Readiness lag gate (issue #1261): /ready fails once ledger lag stays above
+	// INDEXER_MAX_LEDGER_LAG for INDEXER_LAG_SUSTAIN_SECONDS. 0 disables the gate.
+	maxLedgerLag := 100
+	if v := strings.TrimSpace(os.Getenv("INDEXER_MAX_LEDGER_LAG")); v != "" {
+		if val, err := strconv.Atoi(v); err != nil || val < 0 {
+			slog.Warn("INDEXER_MAX_LEDGER_LAG must be a non-negative integer; using default", "default", maxLedgerLag)
+		} else {
+			maxLedgerLag = val
+		}
+	}
+	lagSustain := 60 * time.Second
+	if v := strings.TrimSpace(os.Getenv("INDEXER_LAG_SUSTAIN_SECONDS")); v != "" {
+		if val, err := strconv.Atoi(v); err != nil || val < 0 {
+			slog.Warn("INDEXER_LAG_SUSTAIN_SECONDS must be a non-negative integer; using default", "default", int(lagSustain/time.Second))
+		} else {
+			lagSustain = time.Duration(val) * time.Second
+		}
+	}
+
 	jwtExpiryHoursStr := os.Getenv("JWT_EXPIRY_HOURS")
 	jwtExpiryHours := 24
 	if jwtExpiryHoursStr != "" {
@@ -223,6 +244,8 @@ func LoadConfig() (*Config, error) {
 		APIPort:                  apiPort,
 		IndexerPollIntervalMs:    pollIntervalMs,
 		IndexerConfirmationDepth: confirmationDepth,
+		IndexerMaxLedgerLag:      maxLedgerLag,
+		IndexerLagSustain:        lagSustain,
 		JWTSecret:                jwtSecret,
 		JWTSecretGenerated:       jwtSecretGenerated,
 		JWTExpiryHours:           jwtExpiryHours,
