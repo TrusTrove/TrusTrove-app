@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"trusttrove/indexer/db"
@@ -30,7 +31,7 @@ func TestStampInvoiceEventsPropagatesError(t *testing.T) {
 	wrapped := stampInvoiceEvents(func(context.Context, string) ([]*db.EventLog, error) {
 		return nil, context.Canceled
 	}, "np")
-	if _, err := wrapped(context.Background(), "inv"); err != context.Canceled {
+	if _, err := wrapped(context.Background(), "inv"); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }

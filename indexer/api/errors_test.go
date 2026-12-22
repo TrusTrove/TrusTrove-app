@@ -75,8 +75,8 @@ func TestWriteErrorResponse_BoundariesAndExpectedPath(t *testing.T) {
 		}
 		var env ErrorEnvelope
 		_ = json.NewDecoder(rec.Body).Decode(&env)
-		if env.RequestID != "" && env.RequestID != "unknown" {
-			// request id check
+		if env.RequestID != "unknown" {
+			t.Errorf("request_id = %q; want unknown", env.RequestID)
 		}
 		if env.Code != "FORBIDDEN" {
 			t.Errorf("code = %q; want FORBIDDEN", env.Code)
