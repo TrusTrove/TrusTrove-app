@@ -38,7 +38,7 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col selection:bg-primary selection:text-primary-foreground">
       {/* Top Status Bar with scrolling ticker */}
-      <TopStatusBar />
+      
 
       {/* Main navigation */}
       <Navbar />

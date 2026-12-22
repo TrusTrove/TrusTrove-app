@@ -112,4 +112,18 @@ describe("DatePicker", () => {
     expect(atMin).not.toBeDisabled();
     expect(afterMin).not.toBeDisabled();
   });
+
+  it("disables dates after maxDate and enables maxDate itself (#1471)", () => {
+    process.env.TZ = "UTC";
+    const maxDate = new Date(2026, 0, 10);
+    const onChange = vi.fn();
+
+    render(<DatePicker maxDate={maxDate} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Select due date/ }));
+
+    expect(screen.getByText("5")).not.toBeDisabled();
+    expect(screen.getByText("10")).not.toBeDisabled();
+    expect(screen.getByText("15")).toBeDisabled();
+  });
 });

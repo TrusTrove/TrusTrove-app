@@ -85,11 +85,7 @@ test.describe("public analytics page", () => {
     await expect(page.getByText("—", { exact: true })).toHaveCount(8);
   });
 
-  // FIXME: Navbar links on the landing page do not navigate in production
-  // builds. Tracked in https://github.com/TrusTrove/TrusTrove-app/issues/1177
-  test.fixme("Navbar Analytics link navigates to /analytics", async ({
-    page,
-  }) => {
+  test("Navbar Analytics link navigates to /analytics", async ({ page }) => {
     await mockAnalyticsEndpoints(page);
     await page.goto("/");
 

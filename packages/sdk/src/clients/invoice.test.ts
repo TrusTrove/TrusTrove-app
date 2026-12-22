@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
+import {
+  Address,
+  nativeToScVal,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { InvoiceClient } from "./invoice.js";
 
 vi.mock("../base.js", () => {
@@ -152,6 +157,29 @@ describe("InvoiceClient", () => {
         expect.any(Array),
         "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB",
       );
+    });
+  });
+
+  describe("getMaxInvoiceLifetime", () => {
+    it("reads get_max_invoice_lifetime and returns the lifetime in seconds", async () => {
+      const signerPublicKey =
+        "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB";
+      vi.mocked(client["readContract"]).mockImplementation(
+        async (_method, _args, _key, parse) =>
+          parse(
+            nativeToScVal(315_360_000n, { type: "u64" }),
+          ) as unknown as number,
+      );
+
+      const result = await client.getMaxInvoiceLifetime(signerPublicKey);
+
+      expect(client["readContract"]).toHaveBeenCalledWith(
+        "get_max_invoice_lifetime",
+        [],
+        signerPublicKey,
+        expect.any(Function),
+      );
+      expect(result).toBe(315_360_000);
     });
   });
 
@@ -418,6 +446,7 @@ describe("InvoiceClient contract signature consistency", () => {
     await client.getByStatus("Funded", ADMIN);
     await client.getByIssuer(ADMIN, ADMIN);
     await client.getByBuyer(ADMIN, ADMIN);
+    await client.getMaxInvoiceLifetime(ADMIN);
 
     encoded = new Map();
     const calls = [

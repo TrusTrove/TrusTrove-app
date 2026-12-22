@@ -13,11 +13,55 @@ import { createErrorHandler } from "@/lib/errors";
 import { useTokenAllowance } from "./useTokenAllowance";
 import type { AssetType, Invoice } from "@/types";
 import type { InvoiceClient, PoolClient } from "@trusttrove/sdk";
+import { CONTRACT_IDS } from "@/lib/env";
 
 const { handleMutationError } = createErrorHandler("useInvoices");
 
 const invoiceContractID = process.env.NEXT_PUBLIC_INVOICE_CONTRACT_ID || "";
 const poolContractID = process.env.NEXT_PUBLIC_POOL_CONTRACT_ID || "";
+
+/**
+ * Product rule: an invoice must mature at least 7 days after creation.
+ * Documented in `docs/for-smes/create-your-first-invoice.md`.
+ */
+export const MIN_INVOICE_LIFETIME_DAYS = 7;
+
+/**
+ * Fallback maximum lifetime when the contract value cannot be read (10 years,
+ * the invoice contract's current default `MAX_INVOICE_LIFETIME_SECONDS`).
+ */
+export const DEFAULT_MAX_INVOICE_LIFETIME_DAYS = 10 * 365;
+
+/**
+ * Reads `get_max_invoice_lifetime` from the invoice contract so the form's
+ * due-date bounds match on-chain validation. The result is cached by React
+ * Query, so opening the form repeatedly does not re-simulate the read.
+ */
+export function useInvoiceMaxLifetime() {
+  const address = useWalletStore((s) => s.address);
+  const connected = useWalletStore((s) => s.connected);
+
+  const query = useQuery<number>({
+    queryKey: ["invoiceMaxLifetime", CONTRACT_IDS.invoice],
+    queryFn: async () => {
+      const { InvoiceClient } = await import("@trusttrove/sdk");
+      const client = new InvoiceClient(CONTRACT_IDS.invoice);
+      const seconds = await client.getMaxInvoiceLifetime(address ?? "");
+      if (!Number.isFinite(seconds) || seconds <= 0) {
+        return DEFAULT_MAX_INVOICE_LIFETIME_DAYS;
+      }
+      return Math.max(1, Math.floor(seconds / 86_400));
+    },
+    enabled: !!CONTRACT_IDS.invoice && !!address && connected,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  return {
+    maxLifetimeDays: query.data ?? DEFAULT_MAX_INVOICE_LIFETIME_DAYS,
+    isLoading: query.isLoading,
+    error: query.error ?? null,
+  };
+}
 
 function invalidateInvoiceQueries(
   queryClient: ReturnType<typeof useQueryClient>,

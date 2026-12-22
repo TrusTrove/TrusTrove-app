@@ -18,6 +18,7 @@ interface DatePickerProps {
   onChange: (value: string) => void;
   disabled?: boolean;
   minDate?: Date;
+  maxDate?: Date;
   /** Id for the trigger button, so an external `<label htmlFor>` can target it. */
   id?: string;
   "aria-describedby"?: string;
@@ -29,6 +30,7 @@ export function DatePicker({
   onChange,
   disabled = false,
   minDate,
+  maxDate,
   id,
   "aria-describedby": ariaDescribedBy,
   "aria-labelledby": ariaLabelledBy,
@@ -71,12 +73,17 @@ export function DatePicker({
             }
           }}
           disabled={(date) => {
+            const candidate = new Date(date);
+            candidate.setHours(0, 0, 0, 0);
             if (minDate) {
               const min = new Date(minDate);
               min.setHours(0, 0, 0, 0);
-              const candidate = new Date(date);
-              candidate.setHours(0, 0, 0, 0);
-              return candidate < min;
+              if (candidate < min) return true;
+            }
+            if (maxDate) {
+              const max = new Date(maxDate);
+              max.setHours(0, 0, 0, 0);
+              if (candidate > max) return true;
             }
             return false;
           }}

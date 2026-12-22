@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useId, useMemo, useState } from "react";
-import { useInvoiceActions } from "@/hooks/useInvoices";
+import { endOfDay, parse } from "date-fns";
+import {
+  MIN_INVOICE_LIFETIME_DAYS,
+  useInvoiceActions,
+  useInvoiceMaxLifetime,
+} from "@/hooks/useInvoices";
 import { Button } from "@/components/ui/button";
 import { ShieldAlert, PlusCircle } from "lucide-react";
 import type { AssetType } from "@/types";
@@ -14,18 +19,36 @@ import { updateInvoiceStatus } from "@/lib/api";
 
 import { CONTRACT_IDS } from "@/lib/env";
 
-export const SIMULATION_PLACEHOLDER_INVOICE_ID =
-  "0000000000000000000000000000000000000000000000000000000000000000";
+/**
+ * Parses a `yyyy-MM-dd` string from the DatePicker as local midnight so
+ * comparisons against local `today` stay aligned in every timezone (#1472).
+ */
+export function parseLocalDueDate(value: string): Date {
+  return parse(value, "yyyy-MM-dd", new Date());
+}
 
-export async function simulateInvoiceCreation<T>(
-  fn: () => Promise<T>,
-): Promise<T> {
-  return new Promise((resolve) => {
-    setTimeout(async () => {
-      const res = await fn();
-      resolve(res);
-    }, 300);
-  });
+/**
+ * Converts a `yyyy-MM-dd` due date to a Unix timestamp in seconds for the end
+ * of that local calendar day (`23:59:59` local time). Sending end of day keeps
+ * the due date on the picked day in every timezone, including UTC-negative
+ * ones where UTC midnight belongs to the previous evening (#1472).
+ */
+export function toDueDateTimestamp(value: string): number {
+  return Math.floor(endOfDay(parseLocalDueDate(value)).getTime() / 1000);
+}
+
+/** Local-midnight due-date bounds for the given maximum lifetime in days. */
+export function getDueDateBounds(
+  today: Date,
+  maxLifetimeDays: number,
+): { minDate: Date; maxDate: Date } {
+  const startOfToday = new Date(today);
+  startOfToday.setHours(0, 0, 0, 0);
+  const minDate = new Date(startOfToday);
+  minDate.setDate(minDate.getDate() + MIN_INVOICE_LIFETIME_DAYS);
+  const maxDate = new Date(startOfToday);
+  maxDate.setDate(maxDate.getDate() + maxLifetimeDays);
+  return { minDate, maxDate };
 }
 
 const invoiceContractID = CONTRACT_IDS.invoice;
@@ -48,6 +71,7 @@ async function cancelCreatedInvoice(invoiceId: string) {
 
 export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   const { createInvoice, isCreating, listInvoice } = useInvoiceActions();
+  const { maxLifetimeDays } = useInvoiceMaxLifetime();
   const address = useWalletStore((s) => s.address);
 
   // Stable, unique ids so the labels/helper text are programmatically linked
@@ -118,7 +142,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       return;
     }
 
-    const selectedDate = new Date(dueDate);
+    const selectedDate = parseLocalDueDate(dueDate);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     if (selectedDate.getTime() <= today.getTime()) {
@@ -126,16 +150,15 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       return;
     }
 
-    const minDate = new Date(today);
-    minDate.setDate(minDate.getDate() + 7);
-    const maxDate = new Date(today);
-    maxDate.setDate(maxDate.getDate() + 365);
+    const { minDate, maxDate } = getDueDateBounds(today, maxLifetimeDays);
     if (selectedDate.getTime() < minDate.getTime()) {
-      setError("Due date must be at least 7 days from today");
+      setError(
+        `Due date must be at least ${MIN_INVOICE_LIFETIME_DAYS} days from today`,
+      );
       return;
     }
     if (selectedDate.getTime() > maxDate.getTime()) {
-      setError("Due date must be within 365 days from today");
+      setError(`Due date must be within ${maxLifetimeDays} days from today`);
       return;
     }
 
@@ -158,7 +181,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
       const faceValueStroops = BigInt(
         Math.floor(parsedValue * 10_000_000),
       ).toString();
-      const dueDateTimestamp = Math.floor(new Date(dueDate).getTime() / 1000);
+      const dueDateTimestamp = toDueDateTimestamp(dueDate);
 
       const response = await createInvoice({
         buyer,
@@ -244,6 +267,10 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   };
 
   const isBusy = isCreating || isListing;
+  const dueDateBounds = useMemo(
+    () => getDueDateBounds(new Date(), maxLifetimeDays),
+    [maxLifetimeDays],
+  );
 
   return (
     <div className="space-y-5">
@@ -355,13 +382,15 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
                 aria-describedby={dueDateHelpId}
                 value={dueDate}
                 onChange={setDueDate}
-                minDate={new Date()}
+                minDate={dueDateBounds.minDate}
+                maxDate={dueDateBounds.maxDate}
               />
               <span
                 id={dueDateHelpId}
                 className="text-[10px] font-mono text-slate-500 block mt-1"
               >
-                Select invoice maturity date
+                Select invoice maturity date ({MIN_INVOICE_LIFETIME_DAYS} to{" "}
+                {maxLifetimeDays} days from today)
               </span>
             </div>
             <div className="min-w-0 space-y-1 sm:col-span-3">

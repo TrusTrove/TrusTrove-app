@@ -176,3 +176,14 @@ get_by_buyer(env: Env, address: Address) -> Vec<Invoice>
 Returns all invoices naming the given buyer address. Read-only.
 SDK: `InvoiceClient.getByBuyer(address, signerPublicKey)` —
 `packages/sdk/src/clients/invoice.ts`.
+
+### get_max_invoice_lifetime
+
+```rust
+get_max_invoice_lifetime(env: Env) -> u64
+```
+
+Returns the maximum invoice lifetime in seconds. `create` rejects any due date
+later than `now + this value`. Read-only.
+SDK: `InvoiceClient.getMaxInvoiceLifetime(signerPublicKey)` —
+`packages/sdk/src/clients/invoice.ts`.

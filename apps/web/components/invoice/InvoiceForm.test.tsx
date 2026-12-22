@@ -5,10 +5,28 @@ import { renderWithProviders } from "@/test-utils/renderWithProviders";
 import { InvoiceClient } from "@trusttrove/sdk";
 import { useWalletStore } from "@/store/wallet";
 
+vi.mock("@/lib/env", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/env")>();
+  return {
+    ...actual,
+    CONTRACT_IDS: {
+      ...actual.CONTRACT_IDS,
+      invoice: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4",
+    },
+  };
+});
+
+const { getMaxInvoiceLifetimeMock } = vi.hoisted(() => ({
+  getMaxInvoiceLifetimeMock: vi.fn(),
+}));
+
 vi.mock("@trusttrove/sdk", () => ({
   configureSDK: vi.fn(),
   InvoiceClient: vi.fn(function () {
-    return { simulateTransaction: vi.fn().mockResolvedValue({}) };
+    return {
+      simulateTransaction: vi.fn().mockResolvedValue({}),
+      getMaxInvoiceLifetime: getMaxInvoiceLifetimeMock,
+    };
   }),
   PoolClient: vi.fn(function () {}),
 }));
@@ -52,9 +70,20 @@ vi.mock("@/components/ui/date-picker", () => ({
 const fetchMock = vi.fn();
 global.fetch = fetchMock;
 
+/** Local `yyyy-MM-dd` for a day offset from today (safe in every TZ). */
+function localDate(daysFromToday: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + daysFromToday);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 describe("InvoiceForm Component Boundary Tests", () => {
   beforeEach(() => {
     fetchMock.mockReset();
+    getMaxInvoiceLifetimeMock.mockReset();
+    getMaxInvoiceLifetimeMock.mockResolvedValue(3650 * 86_400);
+    useWalletStore.getState().disconnect();
   });
 
   it("renders the invoice form with labelled fields and submit button", () => {
@@ -66,7 +95,7 @@ describe("InvoiceForm Component Boundary Tests", () => {
     expect(screen.getByLabelText(/^asset$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^due date$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^due date$/i)).toHaveAccessibleDescription(
-      /select invoice maturity date/i,
+      /select invoice maturity date \(7 to 3650 days from today\)/i,
     );
     expect(screen.getByLabelText(/document fingerprints/i)).toBeInTheDocument();
     expect(screen.getByText(/face value/i)).toBeInTheDocument();
@@ -86,9 +115,7 @@ describe("InvoiceForm Component Boundary Tests", () => {
     });
 
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 10);
-    const dateStr = tomorrow.toISOString().split("T")[0];
+    const dateStr = localDate(10);
     fireEvent.change(dateInput, {
       target: { value: dateStr },
     });
@@ -135,10 +162,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
 
     // Fill a valid future due date so the only failure is buyer validation
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
     fireEvent.change(dateInput, {
-      target: { value: tomorrow.toISOString().split("T")[0] },
+      target: { value: localDate(9) },
     });
 
     const faceValueInput = screen.getByPlaceholderText(/50,000\.00/i);
@@ -167,10 +192,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
     fireEvent.change(buyerInput, { target: { value: "invalid-address" } });
 
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
     fireEvent.change(dateInput, {
-      target: { value: tomorrow.toISOString().split("T")[0] },
+      target: { value: localDate(9) },
     });
 
     fireEvent.change(screen.getByPlaceholderText(/50,000\.00/i), {
@@ -208,10 +231,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
 
     // Set due date to 3 days from today (below the 7-day minimum)
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
-    const threeDays = new Date();
-    threeDays.setDate(threeDays.getDate() + 3);
     fireEvent.change(dateInput, {
-      target: { value: threeDays.toISOString().split("T")[0] },
+      target: { value: localDate(3) },
     });
 
     fireEvent.click(
@@ -225,8 +246,34 @@ describe("InvoiceForm Component Boundary Tests", () => {
     });
   });
 
-  it("rejects a due date more than 365 days from today", async () => {
+  it("uses the contract max invoice lifetime for the picker bounds and helper text (#1471)", async () => {
+    getMaxInvoiceLifetimeMock.mockResolvedValue(500 * 86_400);
+    act(() => {
+      useWalletStore.getState().connect("G123", "testnet");
+    });
+
     renderWithProviders(<InvoiceForm />);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^due date$/i)).toHaveAccessibleDescription(
+        /select invoice maturity date \(7 to 500 days from today\)/i,
+      );
+    });
+    expect(getMaxInvoiceLifetimeMock).toHaveBeenCalled();
+  });
+
+  it("rejects a due date beyond the contract max invoice lifetime (#1471)", async () => {
+    getMaxInvoiceLifetimeMock.mockResolvedValue(500 * 86_400);
+    act(() => {
+      useWalletStore.getState().connect("G123", "testnet");
+    });
+
+    renderWithProviders(<InvoiceForm />);
+
+    // Wait for the mocked contract lifetime to reach the form.
+    await waitFor(() => {
+      expect(screen.getByText(/7 to 500 days from today/i)).toBeInTheDocument();
+    });
 
     // Enter a valid buyer address
     const buyerInput = screen.getByPlaceholderText(/stellar public key/i);
@@ -244,12 +291,10 @@ describe("InvoiceForm Component Boundary Tests", () => {
       target: { value: "abc123hash" },
     });
 
-    // Set due date to 400 days from today (above the 365-day maximum)
+    // Set due date to 600 days from today (above the mocked 500-day max)
     const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
-    const fourHundredDays = new Date();
-    fourHundredDays.setDate(fourHundredDays.getDate() + 400);
     fireEvent.change(dateInput, {
-      target: { value: fourHundredDays.toISOString().split("T")[0] },
+      target: { value: localDate(600) },
     });
 
     fireEvent.click(
@@ -258,7 +303,7 @@ describe("InvoiceForm Component Boundary Tests", () => {
 
     await waitFor(() => {
       expect(
-        screen.getAllByText(/within 365 days from today/i).length,
+        screen.getAllByText(/within 500 days from today/i).length,
       ).toBeGreaterThan(0);
     });
   });
@@ -275,6 +320,7 @@ describe("InvoiceForm Component Boundary Tests", () => {
     vi.mocked(InvoiceClient).mockImplementation(function () {
       return {
         simulateTransaction: vi.fn().mockResolvedValue({}),
+        getMaxInvoiceLifetime: getMaxInvoiceLifetimeMock,
         listForFinancing: vi
           .fn()
           .mockRejectedValue(new Error("listing failed")),
@@ -321,10 +367,8 @@ describe("InvoiceForm Component Boundary Tests", () => {
       const fpInput = screen.getByPlaceholderText(/sha-256 document hash/i);
       fireEvent.change(fpInput, { target: { value: "abc123hash" } });
       const dateInput = screen.getByTestId("date-picker") as HTMLInputElement;
-      const nextWeek = new Date();
-      nextWeek.setDate(nextWeek.getDate() + 8);
       fireEvent.change(dateInput, {
-        target: { value: nextWeek.toISOString().split("T")[0] },
+        target: { value: localDate(8) },
       });
       fireEvent.click(
         screen.getByRole("button", { name: /review financing terms/i }),

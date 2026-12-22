@@ -278,4 +278,23 @@ export class InvoiceClient extends BaseContractClient {
       return native.map(parseInvoice);
     });
   }
+
+  /**
+   * Retrieves the maximum invoice lifetime the contract accepts, in seconds.
+   * `create` rejects any due date further than `now + this value`.
+   * This is a read-only (simulated) call — no on-chain side effects.
+   *
+   * @param signerPublicKey - The Stellar public key used to simulate the read call.
+   * @returns The maximum invoice lifetime in seconds.
+   * @throws If the simulation fails or the return value cannot be parsed.
+   */
+  async getMaxInvoiceLifetime(signerPublicKey: string): Promise<number> {
+    const args: xdr.ScVal[] = [];
+    return this.readContract(
+      "get_max_invoice_lifetime",
+      args,
+      signerPublicKey,
+      (val) => Number(scValToNative(val) || 0),
+    );
+  }
 }

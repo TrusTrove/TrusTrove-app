@@ -6,7 +6,11 @@ From the SME Dashboard, click **Create Invoice**.
 
 - **Buyer address** — the Stellar address of your buyer. They must be registered.
 - **Face value** — the total amount the buyer owes, in USDC.
-- **Due date** — when the buyer will repay. Minimum 7 days, maximum 365 days.
+- **Due date** — when the buyer will repay. Minimum 7 days (product rule). The
+  maximum is read from the invoice contract's `get_max_invoice_lifetime()`
+  (10 years on the current deployment), so the form's limits match on-chain
+  validation. The end of the selected day in your local timezone is sent as
+  the due-date timestamp.
 
 As you fill in the details, the form shows a live preview driven by the
 **Financing Discount Rate** slider below the fields:

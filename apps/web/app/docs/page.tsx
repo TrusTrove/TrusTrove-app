@@ -52,7 +52,7 @@ export default function DocsPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col selection:bg-primary selection:text-black">
-      <TopStatusBar />
+      
       <Navbar />
 
       <main

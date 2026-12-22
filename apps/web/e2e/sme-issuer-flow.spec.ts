@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "./fixtures/freighter";
 
-const MOCK_WALLET = "GBMOCKWALLETADDRESSXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
+const MOCK_WALLET = "GBRYE5FU2LA567G5SC6OBSRJUZS7A7LV5KJFFIOT5BGTDOU2Z7222IOV";
 const MOCK_BUYER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const MOCK_INVOICE_ID =
   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -66,7 +66,17 @@ function invoiceRow(page: Page) {
   return page.getByRole("row").filter({ hasText: displayedInvoiceId() });
 }
 
-async function setupStellarNetworkMocks(page: Page) {
+// Valid account ledger entries for MOCK_WALLET so `rpc.Server.getAccount` can
+// resolve the source account when the SDK simulates a contract call.
+const MOCK_ACCOUNT_ENTRY_XDR =
+  "AAAAAAAAAABjgnS00sHffN2QvODKKaZl8H116pJSodPoTTG6ms/1rQAAAAJUC+QAAAAAAAdbzRUAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAA";
+const MOCK_ACCOUNT_LEDGER_KEY_XDR =
+  "AAAAAAAAAABjgnS00sHffN2QvODKKaZl8H116pJSodPoTTG6ms/1rQ==";
+
+async function setupStellarNetworkMocks(
+  page: Page,
+  options: { simulationError?: string } = {},
+) {
   await page.route("**/horizon-testnet.stellar.org/**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -89,6 +99,27 @@ async function setupStellarNetworkMocks(page: Page) {
     };
     const id = body?.id ?? 1;
     const method = body?.method ?? "";
+
+    if (method === "getLedgerEntries") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            latestLedger: 1,
+            entries: [
+              {
+                key: MOCK_ACCOUNT_LEDGER_KEY_XDR,
+                xdr: MOCK_ACCOUNT_ENTRY_XDR,
+              },
+            ],
+          },
+        }),
+      });
+      return;
+    }
 
     if (method === "getTransaction") {
       await route.fulfill({
@@ -141,6 +172,18 @@ async function setupStellarNetworkMocks(page: Page) {
     }
 
     if (method === "simulateTransaction") {
+      if (options.simulationError) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            result: { error: options.simulationError },
+          }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -257,6 +300,23 @@ async function setupIssuerApiMocks(page: Page) {
 }
 
 async function connectAsIssuer(page: Page) {
+  // The shared Freighter fixture signs in with its own placeholder address,
+  // which is not a valid Stellar public key. Override it with MOCK_WALLET so
+  // the SDK can resolve the source account when it simulates a contract call.
+  await page.addInitScript((address: string) => {
+    const freighter = (
+      window as Window & {
+        freighter?: {
+          requestAccess?: () => Promise<string>;
+          getPublicKey?: () => Promise<string>;
+        };
+      }
+    ).freighter;
+    if (!freighter) return;
+    freighter.requestAccess = () => Promise.resolve(address);
+    freighter.getPublicKey = () => Promise.resolve(address);
+  }, MOCK_WALLET);
+
   await page.goto("/dashboard");
 
   // Scoped to the Navbar: the dashboard body renders no connect control, but
@@ -269,7 +329,7 @@ async function connectAsIssuer(page: Page) {
   }
 
   await expect(
-    page.getByRole("navigation").getByText("GBMOCK...XXXX", { exact: true }),
+    page.getByRole("navigation").getByText("GBRYE5...2IOV", { exact: true }),
   ).toBeVisible({ timeout: 15000 });
   await expect(
     page.getByRole("heading", { name: /SME Financing Dashboard/i }),
@@ -423,12 +483,12 @@ test.describe("SME Issuer Flow - Happy Path", () => {
     ).toBeVisible();
   });
 
-  // FIXME: CI builds with the testnet contract IDs, so the "Contract ID is
-  // required" path is never reached. Tracked in https://github.com/TrusTrove/TrusTrove-app/issues/1175
-  test.fixme("reports a failed listing when no invoice contract is configured", async ({
+  test("reports a failed listing when the invoice contract rejects the simulation", async ({
     page,
   }) => {
-    await setupStellarNetworkMocks(page);
+    await setupStellarNetworkMocks(page, {
+      simulationError: "VerificationRequired",
+    });
     const invoiceMocks = await setupIssuerApiMocks(page);
     await connectAsIssuer(page);
     await seedVerifiedIssuer(page);
@@ -459,18 +519,20 @@ test.describe("SME Issuer Flow - Happy Path", () => {
       .getByRole("button", { name: /Configure financing terms/i })
       .click();
 
-    // Listing is an on-chain write (`useInvoiceActions` -> InvoiceClient).
-    // Without NEXT_PUBLIC_INVOICE_CONTRACT_ID the SDK client cannot be
-    // constructed, and the failure is surfaced instead of a false success.
+    // Listing is an on-chain write (`useInvoiceActions` -> InvoiceClient). The
+    // mocked Soroban RPC rejects the simulation, and the failure must surface
+    // instead of a false success. This works in CI even with testnet contract
+    // IDs baked into the build.
     await page.getByLabel(/Discount Basis Points/i).fill("200");
     await page.getByRole("button", { name: /List Terms/i }).click();
 
-    await expect(page.getByText(/Listing Failed/i)).toBeVisible({
+    await expect(page.getByText(/Listing Failed/i).first()).toBeVisible({
       timeout: 15000,
     });
     // The SDK error surfaces both inline in the card and in the toast.
     await expect(
-      page.getByText(/Contract ID is required/i).first(),
+      page.getByText(/Simulation failed for list_for_financing/i).first(),
     ).toBeVisible();
+    await expect(page.getByText(/VerificationRequired/i).first()).toBeVisible();
   });
 });
