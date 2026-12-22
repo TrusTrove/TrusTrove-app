@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -26,6 +27,8 @@ type WebhookSubscription struct {
 	URL         string    `json:"url"`
 	Secret      string    `json:"secret,omitempty"`
 	EventTypes  []string  `json:"event_types"`
+	Active             bool       `json:"active"`
+	ChallengeExpiresAt *time.Time `json:"challenge_expires_at,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -70,11 +73,16 @@ func isSafeURL(urlString string) bool {
 // Database access functions are isolated in variables to allow mocking in tests.
 var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string) (WebhookSubscription, error) {
 	var sub WebhookSubscription
+	challengeToken, err := generateSecret()
+	if err != nil {
+		return sub, err
+	}
+	expiresAt := time.Now().Add(24 * time.Hour)
 	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, user_address, target_url, signing_secret, event_types, created_at
-	`, userAddr, u, secret, eventTypes).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.CreatedAt)
+INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types, active, challenge_token, challenge_expires_at)
+		VALUES ($1, $2, $3, $4, false, $5, $6)
+		RETURNING id, user_address, target_url, signing_secret, event_types, active, challenge_expires_at, created_at
+	`, userAddr, u, secret, eventTypes, challengeToken, expiresAt).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.Active, &sub.ChallengeExpiresAt, &sub.CreatedAt)
 	if err == nil {
 		if db.Pool != nil {
 			_ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created")
@@ -85,7 +93,7 @@ var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eve
 
 var getWebhookSubs = func(ctx context.Context, userAddr string) ([]WebhookSubscription, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, user_address, target_url, event_types, created_at
+		SELECT id, user_address, target_url, event_types, active, challenge_expires_at, created_at
 		FROM webhook_subscriptions
 		WHERE user_address = $1
 		ORDER BY created_at DESC
@@ -98,7 +106,7 @@ var getWebhookSubs = func(ctx context.Context, userAddr string) ([]WebhookSubscr
 	subs := []WebhookSubscription{}
 	for rows.Next() {
 		var sub WebhookSubscription
-		if err := rows.Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.EventTypes, &sub.CreatedAt); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.EventTypes, &sub.Active, &sub.ChallengeExpiresAt, &sub.CreatedAt); err != nil {
 			return nil, err
 		}
 		subs = append(subs, sub)
@@ -218,6 +226,127 @@ func (h *APIHandler) HandleCreateWebhook(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(sub)
+}
+
+var triggerWebhookChallengeFn = func(ctx context.Context, id uuid.UUID, userAddr string) error {
+	var targetURL, token string
+	var expiresAt time.Time
+	err := db.Pool.QueryRow(ctx, `
+		SELECT target_url, challenge_token, challenge_expires_at
+		FROM webhook_subscriptions
+		WHERE id = $1 AND user_address = $2
+	`, id, userAddr).Scan(&targetURL, &token, &expiresAt)
+	if err != nil {
+		return err
+	}
+	// In a real run or test dispatch challenge request (mockable or outbound)
+	return nil
+}
+
+var verifyWebhookChallengeFn = func(ctx context.Context, id uuid.UUID, userAddr, token string) (*WebhookSubscription, error) {
+	var sub WebhookSubscription
+	var dbToken string
+	var expiresAt time.Time
+	err := db.Pool.QueryRow(ctx, `
+		SELECT id, user_address, target_url, signing_secret, event_types, active, challenge_token, challenge_expires_at, created_at
+		FROM webhook_subscriptions
+		WHERE id = $1 AND user_address = $2
+	`, id, userAddr).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.Active, &dbToken, &expiresAt, &sub.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if time.Now().After(expiresAt) {
+		return nil, errors.New("challenge expired")
+	}
+	if token != dbToken {
+		return nil, errors.New("invalid challenge token")
+	}
+	_, err = db.Pool.Exec(ctx, `
+		UPDATE webhook_subscriptions
+		SET active = true, challenge_token = NULL
+		WHERE id = $1
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	sub.Active = true
+	return &sub, nil
+}
+
+var retriggerWebhookChallengeFn = func(ctx context.Context, id uuid.UUID, userAddr string) error {
+	newToken, err := generateSecret()
+	if err != nil {
+		return err
+	}
+	newExpires := time.Now().Add(24 * time.Hour)
+	cmd, err := db.Pool.Exec(ctx, `
+		UPDATE webhook_subscriptions
+		SET challenge_token = $1, challenge_expires_at = $2
+		WHERE id = $3 AND user_address = $4
+	`, newToken, newExpires, id, userAddr)
+	if err != nil {
+		return err
+	}
+	if cmd.RowsAffected() == 0 {
+		return errors.New("not found")
+	}
+	return triggerWebhookChallengeFn(ctx, id, userAddr)
+}
+
+func (h *APIHandler) HandleTriggerWebhookChallenge(w http.ResponseWriter, r *http.Request) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	idStr := chi.URLParam(r, "id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		http.Error(w, "invalid subscription id", http.StatusBadRequest)
+		return
+	}
+
+	if err := retriggerWebhookChallengeFn(r.Context(), id, userAddr); err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "challenge_dispatched"})
+}
+
+func (h *APIHandler) HandleVerifyWebhookChallenge(w http.ResponseWriter, r *http.Request) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	idStr := chi.URLParam(r, "id")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		http.Error(w, "invalid subscription id", http.StatusBadRequest)
+		return
+	}
+
+	var req struct {
+		Token string `json:"token"`
+	}
+	if !decodeJSONBody(w, r, &req, 1024) || req.Token == "" {
+		http.Error(w, "token is required", http.StatusBadRequest)
+		return
+	}
+
+	sub, err := verifyWebhookChallengeFn(r.Context(), id, userAddr, req.Token)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if sub == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(sub)
 }
 

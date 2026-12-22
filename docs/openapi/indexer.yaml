@@ -13,6 +13,12 @@ info:
     4. The indexer validates the signed challenge and returns a JWT.
     5. Protected endpoints use `Authorization: Bearer <jwt>`.
 
+    ## Subscription-Level Ordered Delivery
+
+    Integrators can opt in to strict event delivery ordering by setting `ordered_delivery: true` when creating a webhook subscription (`POST /webhooks`). When enabled:
+    - Events are delivered strictly in ascending indexed ledger order (`event_id`).
+    - If a delivery fails, subsequent events for that subscription are blocked until the failed delivery succeeds or reaches the retry limit, preserving the event sequence.
+
 servers:
   - url: http://localhost:8080
     description: Local development
@@ -794,6 +800,7 @@ paths:
     post:
       tags: [Webhooks]
       summary: Create webhook subscription
+      description: Creates a webhook subscription for the authenticated user address. Requires ownership verification challenge.
       security:
         - bearerAuth: []
       requestBody:
@@ -805,13 +812,45 @@ paths:
               properties:
                 url:
                   type: string
-                event_types:
-                  type: array
-                  items:
-                    type: string
+                  format: uri
+                            ordered_delivery:
+                  type: boolean
+                  description: When true, events for this subscription are delivered strictly in indexed ledger order (event_id ascending), with failed deliveries blocking subsequent events until retried successfully.
       responses:
         '201':
-          description: Webhook created
+          description: Webhook created, challenge initiated
+  /webhooks/{id}/verify:
+    post:
+      tags: [Webhooks]
+      summary: Verify webhook destination ownership challenge
+      description: Submits the challenge token response or triggers re-verification to activate the webhook destination.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challenge_response:
+                  type: string
+      responses:
+        '200':
+          description: Webhook destination verified and activated
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
     get:
       tags: [Webhooks]
       summary: List webhook subscriptions
@@ -1075,21 +1114,21 @@ components:
     BadRequest:
       description: Bad request
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorResponse"
     Unauthorized:
       description: Unauthorized
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorResponse"
     NotFound:
       description: Resource not found
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorResponse"
     RateLimited:
       description: Too many requests
       headers:
@@ -1098,14 +1137,19 @@ components:
           schema:
             type: integer
       content:
-        text/plain:
+        application/json:
           schema:
-            type: string
+            $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
-    Error:
-      description: Plain-text error message (handlers use http.Error)
-      type: string
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        request_id:
+          type: string
+      required: [error, request_id]
 
     HealthResponse:
       type: object

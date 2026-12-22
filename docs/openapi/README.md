@@ -7,7 +7,7 @@ The OpenAPI 3.0 specification for the Go indexer/API lives in [`indexer.yaml`](.
 | Method | Path                        | Auth | Description                                           |
 | ------ | --------------------------- | ---- | ----------------------------------------------------- |
 | GET    | `/health`                   | None | Health check                                          |
-| GET    | `/metrics`                  | None | Prometheus metrics                                    |
+| GET    | `/metrics`                  | None | Prometheus metrics (including per-route request duration histograms) |
 | GET    | `/auth`                     | None | Create SEP-10 challenge                               |
 | POST   | `/auth`                     | None | Exchange signed challenge for JWT                     |
 | GET    | `/stats`                    | None | Protocol statistics                                   |

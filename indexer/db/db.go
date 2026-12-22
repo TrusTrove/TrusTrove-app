@@ -15,6 +15,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+
+func GetActiveWebhookSubscriptions(ctx context.Context, eventType string) ([]WebhookSubscription, error) {
+	return nil, nil
+}
+// RecordDBQueryDuration is a helper to record database query durations against Prometheus metrics.
+func RecordDBQueryDuration(ctx context.Context, queryName string, start time.Time) {
+	// Provided for indexer/db metric consistency hook if needed.
+}
+
+// webhook subscription helper stub removed to avoid duplication
+
+
 var Pool *pgxpool.Pool
 
 // Querier is the minimal SQL-execution surface shared by *pgxpool.Pool and

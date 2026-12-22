@@ -37,6 +37,14 @@ var (
 		Help:      "Duration of database queries in seconds.",
 		Buckets:   prometheus.DefBuckets,
 	}, []string{"query"})
+
+	// HTTPRequestDuration observes HTTP request latencies partitioned by method, route, and status.
+	HTTPRequestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: "trustrove",
+		Name:      "http_request_duration_seconds",
+		Help:      "Duration of HTTP requests in seconds partitioned by method, route, and status.",
+		Buckets:   prometheus.DefBuckets,
+	}, []string{"method", "route", "status"})
 )
 
 // MetricsHandler returns the Prometheus HTTP handler for the /metrics endpoint.

@@ -1,6 +1,8 @@
 /**
  * Represents the lifecycle status of an invoice in the factoring system.
  */
+export type * from './indexer';
+
 export type InvoiceStatus =
   | "Created"
   | "Listed"
@@ -22,7 +24,7 @@ export interface Profile {
   /** The Stellar public key of the profile owner. */
   address: string;
   /** The role of the user, either as an issuer of invoices or a buyer. */
-  role: "issuer" | "buyer";
+  role?: "issuer" | "buyer";
   /** Whether the user has completed necessary KYC/KYB verification. */
   verified: boolean;
   /** Unix timestamp (seconds) when the profile was registered. */
@@ -203,10 +205,11 @@ export function allowedActions(
 export function isTransitionAllowed(
   from: InvoiceStatus,
   to: InvoiceStatus | "viewStatus",
-  _role: "issuer" | "buyer",
+  role: "issuer" | "buyer",
 ): boolean {
   // viewStatus is always allowed
   if (to === "viewStatus") return true;
+  void role;
 
   // Check if the target status is a valid transition from the current status
   const allowedNext = invoiceStatusTransitionMap.get(from) ?? [];

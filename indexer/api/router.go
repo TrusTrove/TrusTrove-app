@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"log/slog"
@@ -116,18 +117,22 @@ func RecoveryMiddleware() func(http.Handler) http.Handler {
 				if rvr := recover(); rvr != nil {
 					sentry.CurrentHub().Recover(rvr)
 
+					reqID := middleware.GetReqID(r.Context())
 					slog.Error("panic recovered in HTTP handler",
 						"error", fmt.Sprintf("%v", rvr),
 						"stack", string(debug.Stack()),
 						"method", r.Method,
 						"path", r.URL.Path,
-						"request_id", middleware.GetReqID(r.Context()),
+						"request_id", reqID,
 					)
 
 					w.Header().Set("Content-Type", "application/json")
-					w.Header().Set("X-Request-Id", middleware.GetReqID(r.Context()))
+					w.Header().Set("X-Request-Id", reqID)
 					w.WriteHeader(http.StatusInternalServerError)
-					_, _ = w.Write([]byte(`{"error": "internal server error"}`))
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"error":      "internal server error",
+						"request_id": reqID,
+					})
 				}
 			}()
 			next.ServeHTTP(w, r)
@@ -404,7 +409,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	// Global middleware
 	r.Use(middleware.RequestID)
 	r.Use(AccessLogMiddleware())
-	r.Use(indexermiddleware.PrometheusMiddleware)
+	r.Use(indexermiddleware.PrometheusRouteDurationMiddleware())
 	r.Use(RecoveryMiddleware())
 	r.Use(TrustedProxyMiddleware(h.cfg.TrustedProxyCIDRs))
 	r.Use(CORSMiddleware(h.cfg.CORSAllowedOrigins))
