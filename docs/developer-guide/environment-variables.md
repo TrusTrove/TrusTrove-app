@@ -30,10 +30,11 @@
 | `DATABASE_URL`                           | Backend only       | Neon pooled connection string            | `postgresql://user:pass@host/db?sslmode=require`     |
 | `DATABASE_URL_UNPOOLED`                  | Backend only       | Neon direct connection string            | `postgresql://user:pass@host/db?sslmode=require`     |
 | `API_PORT`                               | Backend only       | Indexer HTTP port (fallback: `PORT`)     | `8080`                                               |
-| `INDEXER_POLL_INTERVAL_MS`               | Backend only       | Soroban event poll interval              | `5000`                                               |
+| `INDEXER_POLL_INTERVAL_MS`               | Backend only       | Soroban event poll interval, 100-3600000 ms | `5000`                                            |
 | `INDEXER_CONFIRMATION_DEPTH`             | Backend only       | Reorg buffer; ledgers behind tip (0=off) | `3`                                                  |
 | `JWT_SECRET`                             | Backend only       | Secret for JWT signing                   | `your-secret-here`                                   |
-| `JWT_EXPIRY_HOURS`                       | Backend only       | JWT token expiry                         | `24`                                                 |
+| `JWT_EXPIRY_HOURS`                       | Backend only       | JWT token expiry, 1-720 hours            | `24`                                                 |
+| `RATE_LIMIT_RPS`                         | Backend only       | Per-client rate limit, 1-100000 req/s    | `10`                                                 |
 | `ALLOWED_ORIGINS`                        | Backend only       | Allowed CORS origins for the indexer API | `https://trustrove.vercel.app,http://localhost:3000` |
 | `TRUSTTROVE_PUBLIC_KEY`                  | CLI                | Stellar public key for CLI simulations   | `GABC...`                                            |
 | `TRUSTTROVE_POOL_CONTRACT_ID`            | CLI                | Pool contract ID override for CLI        | `CAKE...`                                            |
@@ -41,6 +42,8 @@
 | `TRUSTTROVE_NETWORK_PASSPHRASE`          | CLI                | Network passphrase override for CLI      | `Test SDF Network ; September 2015`                  |
 | `SIGNER_PUBLIC_KEY`                      | Examples           | Public key for `sdk-quickstart`          | `GD4D...`                                            |
 | `FRIENDBOT_URL`                          | Examples           | Friendbot URL for `sdk-quickstart`       | `https://friendbot.stellar.org`                      |
+
+> **Note:** `INDEXER_POLL_INTERVAL_MS` (100-3600000), `JWT_EXPIRY_HOURS` (1-720) and `RATE_LIMIT_RPS` (1-100000) are validated at startup. A value that is not a whole number, or is outside the range, makes the indexer exit with an error naming the variable and the value; it is never silently replaced by the default. Leave the variable unset to use the default.
 
 > **Note:** `CSP_ENFORCE` is read by the web app's middleware at request time, so it takes effect on restart or redeploy without a rebuild. See [Security Headers](security-headers.md).
 

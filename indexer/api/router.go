@@ -482,6 +482,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.With(indexermiddleware.InvoiceRateLimitMiddleware(invoiceLimiter)).Post("/invoices", h.HandleCreateInvoice)
 		r.Get("/invoices/export", h.HandleExportInvoices)
+		r.Get("/backfill/jobs/{id}", h.HandleGetBackfillJob)
 		r.Patch("/invoices/{id}/status", h.HandlePatchInvoiceStatus)
 
 		// Webhooks
