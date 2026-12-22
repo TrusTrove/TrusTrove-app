@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"trusttrove/indexer/db"
 	"trusttrove/indexer/netguard"
 )
@@ -496,4 +498,71 @@ func (h *APIHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.Re
 		"previous_secret_expires_at": sub.PreviousSecretExpires,
 		"rotated_at":                 sub.UpdatedAt,
 	})
+}
+
+// WebhookPauseState is the owner-visible result of pausing or resuming a
+// subscription.
+type WebhookPauseState struct {
+	ID         uuid.UUID `json:"id"`
+	URL        string    `json:"url"`
+	EventTypes []string  `json:"event_types"`
+	Paused     bool      `json:"paused"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// setWebhookPaused flips the paused flag on a subscription the caller owns.
+// It returns (nil, nil) when the subscription does not exist or belongs to
+// another user, so the handler can answer 404 without revealing which.
+var setWebhookPaused = func(ctx context.Context, id uuid.UUID, userAddr string, paused bool) (*WebhookPauseState, error) {
+	var st WebhookPauseState
+	err := db.Pool.QueryRow(ctx, `
+		UPDATE webhook_subscriptions
+		SET paused = $3, updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1 AND user_address = $2
+		RETURNING id, target_url, event_types, paused, updated_at
+	`, id, userAddr, paused).Scan(&st.ID, &st.URL, &st.EventTypes, &st.Paused, &st.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (h *APIHandler) handleSetWebhookPaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	userAddr, ok := GetUserAddress(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+
+	st, err := setWebhookPaused(r.Context(), id, userAddr, paused)
+	if err != nil {
+		internalError(w, r, "failed to update webhook", err)
+		return
+	}
+	if st == nil {
+		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, st)
+}
+
+// HandlePauseWebhook stops deliveries for one of the caller's subscriptions
+// without deleting it (POST /webhooks/{id}/pause).
+func (h *APIHandler) HandlePauseWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleSetWebhookPaused(w, r, true)
+}
+
+// HandleResumeWebhook re-enables deliveries (POST /webhooks/{id}/resume).
+func (h *APIHandler) HandleResumeWebhook(w http.ResponseWriter, r *http.Request) {
+	h.handleSetWebhookPaused(w, r, false)
 }

@@ -117,7 +117,7 @@ func ListActiveWebhookSubscriptionsForEvent(ctx context.Context, eventType strin
 	query := `
 		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
 		FROM webhook_subscriptions
-		WHERE active = TRUE AND event_types @> ARRAY[$1]::text[]
+		WHERE active = TRUE AND paused = FALSE AND event_types @> ARRAY[$1]::text[]
 	`
 	rows, err := Pool.Query(ctx, query, eventType)
 	if err != nil {
@@ -276,6 +276,7 @@ func ClaimPendingDeliveries(ctx context.Context, limit int, lockFor time.Duratio
 				AND wd.next_attempt_at <= CURRENT_TIMESTAMP
 				AND (wd.locked_until IS NULL OR wd.locked_until < CURRENT_TIMESTAMP)
 				AND ws.active = TRUE
+				AND ws.paused = FALSE
 			ORDER BY wd.next_attempt_at ASC
 			LIMIT $1
 			FOR UPDATE OF wd SKIP LOCKED

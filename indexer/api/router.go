@@ -451,6 +451,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.Get("/stats", h.HandleGetStats)
 		r.Get("/events", h.HandleGetEvents)
+		r.Get("/webhooks/event-types", h.HandleGetWebhookEventTypePreview)
 		r.Get("/transactions/{hash}", h.HandleGetEventsByTxHash)
 		r.Get("/invoices/by-document-hash/{hash}", h.HandleGetInvoicesByDocumentHash)
 		r.Get("/invoices/{id}/events", h.HandleGetInvoiceEvents)
@@ -492,6 +493,8 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Post("/webhooks/{id}/deliveries/{deliveryId}/retry", h.HandleRetryWebhookDelivery)
 		r.Post("/webhooks/{id}/rotate-secret", h.HandleRotateWebhookSecret)
 		r.Delete("/webhooks/{id}", h.HandleDeleteWebhook)
+		r.Post("/webhooks/{id}/pause", h.HandlePauseWebhook)
+		r.Post("/webhooks/{id}/resume", h.HandleResumeWebhook)
 	})
 
 	return r, func() {
