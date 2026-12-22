@@ -6,8 +6,12 @@ import { AmountTooltip } from "@/components/AmountTooltip";
 import { InvoiceStatus } from "./InvoiceStatus";
 import { VerificationBadge } from "./VerificationBadge";
 import type { VerificationState } from "./VerificationBadge";
-import { useExpiryWindow, useInvoiceActions } from "@/hooks/useInvoices";
-import { isListingStale, type InvoiceWithListedAt } from "@/lib/listingExpiry";
+import { useInvoiceActions } from "@/hooks/useInvoices";
+import {
+  getListingExpiryWindowSeconds,
+  isListingStale,
+  type InvoiceWithListedAt,
+} from "@/lib/listingExpiry";
 import { Button } from "@/components/ui/button";
 import { useWalletStore } from "@/store/wallet";
 import { useProfile } from "@/hooks/useProfile";
@@ -50,7 +54,7 @@ export const InvoiceCard = React.memo(function InvoiceCard({
     defaultInvoice,
     expireListing,
   } = useInvoiceActions();
-  const expiryWindow = useExpiryWindow();
+  const expiryWindow = getListingExpiryWindowSeconds();
   const { request: requestConfirmation } = useConfirmDialogStore();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

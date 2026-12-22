@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invoice } from "@/types";
-import { isListingStale, type InvoiceWithListedAt } from "./listingExpiry";
+import {
+  DEFAULT_EXPIRY_WINDOW_SECONDS,
+  getListingExpiryWindowSeconds,
+  isListingStale,
+  type InvoiceWithListedAt,
+} from "./listingExpiry";
 
 const NOW = 1_700_000_000;
 const WINDOW = 3_600;
@@ -9,6 +14,20 @@ function invoice(overrides: Partial<InvoiceWithListedAt>): InvoiceWithListedAt {
   return { status: "Listed", listedAt: NOW - 10, ...overrides } as Invoice &
     InvoiceWithListedAt;
 }
+
+describe("getListingExpiryWindowSeconds", () => {
+  it("uses a positive configured value", () => {
+    expect(getListingExpiryWindowSeconds("3600")).toBe(3600);
+  });
+
+  it("falls back to the contract default for missing or invalid values", () => {
+    for (const raw of [undefined, "", "abc", "0", "-5"]) {
+      expect(getListingExpiryWindowSeconds(raw)).toBe(
+        DEFAULT_EXPIRY_WINDOW_SECONDS,
+      );
+    }
+  });
+});
 
 describe("isListingStale", () => {
   beforeEach(() => {
