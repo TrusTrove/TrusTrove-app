@@ -26,6 +26,19 @@ const responseCacheTTL = 30 * time.Second
 // filtered feed can never be served to another caller (#1078).
 const poolStatsCacheKey = "pool:stats"
 
+// lpPositionCacheTTL is how long a live /pool/position/{address} read is kept
+// in h.respCache. Positions are read straight from the chain contract, so a
+// short TTL avoids an RPC call per page view without showing stale data for
+// long (#1445).
+const lpPositionCacheTTL = 10 * time.Second
+
+type lpPositionResponse struct {
+	Shares       string `json:"shares"`
+	USDCValue    string `json:"usdc_value"`
+	YieldEarned  string `json:"yield_earned"`
+	DepositCount int    `json:"deposit_count"`
+}
+
 // GET /stats
 func (h *APIHandler) HandleGetStats(w http.ResponseWriter, r *http.Request) {
 	// Try to read the cache with a read lock
@@ -297,15 +310,18 @@ func (h *APIHandler) HandleGetLPPosition(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if _, err := keypair.Parse(address); err != nil {
-		http.Error(w, "invalid address format", http.StatusBadRequest)
+	addrVal, err := soroban.MakeAddressScVal(address)
+	if err != nil {
+		http.Error(w, "invalid address format: must be a Stellar account (G...) or contract (C...) address", http.StatusBadRequest)
 		return
 	}
 
-	addrVal, err := soroban.MakeAddressScVal(address)
-	if err != nil {
-		internalError(w, r, "failed to build address ScVal", err)
-		return
+	cacheKey := "pool:position:" + address
+	if cached, ok := h.respCache.Get(cacheKey); ok {
+		if pos, ok := cached.(lpPositionResponse); ok {
+			writeJSON(w, http.StatusOK, pos)
+			return
+		}
 	}
 
 	scValResult, err := h.readContractFn(r.Context(), h.cfg.SorobanRPCURL, h.cfg.PoolContractID, "get_lp_position", []xdr.ScVal{addrVal}, h.serverKP)
@@ -316,29 +332,25 @@ func (h *APIHandler) HandleGetLPPosition(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	shares := "0"
-	usdcValue := "0"
-	yieldEarned := "0"
-	depositCount := 0
+	resp := lpPositionResponse{
+		Shares:      "0",
+		USDCValue:   "0",
+		YieldEarned: "0",
+	}
 
 	if val, ok := xdrutil.GetMapVal(scValResult, "shares"); ok {
-		shares = xdrutil.ParseU128(val)
+		resp.Shares = xdrutil.ParseU128(val)
 	}
 	if val, ok := xdrutil.GetMapVal(scValResult, "usdc_value"); ok {
-		usdcValue = xdrutil.ParseU128(val)
+		resp.USDCValue = xdrutil.ParseU128(val)
 	}
 	if val, ok := xdrutil.GetMapVal(scValResult, "yield_earned"); ok {
-		yieldEarned = xdrutil.ParseU128(val)
+		resp.YieldEarned = xdrutil.ParseU128(val)
 	}
 	if val, ok := xdrutil.GetMapVal(scValResult, "deposit_count"); ok {
-		depositCount = int(xdrutil.ParseU32(val))
+		resp.DepositCount = int(xdrutil.ParseU32(val))
 	}
 
-	h.setWatermarkHeaders(w, r)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"shares":        shares,
-		"usdc_value":    usdcValue,
-		"yield_earned":  yieldEarned,
-		"deposit_count": depositCount,
-	})
+	h.respCache.Set(cacheKey, resp, lpPositionCacheTTL)
+	writeJSON(w, http.StatusOK, resp)
 }

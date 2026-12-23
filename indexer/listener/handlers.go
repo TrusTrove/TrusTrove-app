@@ -2,7 +2,6 @@ package listener
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -533,6 +532,33 @@ func parseU128Pair(val xdr.ScVal) (string, string) {
 	return primary, secondary
 }
 
+// resolveLedgerClosedAt returns the close time of the event's ledger in Unix
+// seconds. The event payload's ledgerClosedAt is preferred; when it is missing
+// or malformed a warning is logged with the event id and the close time is
+// fetched from getLedgers instead of silently stamping the indexing wall clock.
+// The wall clock is only a last resort when that lookup also fails (issue #1446).
+func (l *EventListener) resolveLedgerClosedAt(ctx context.Context, event SorobanEvent) int64 {
+	if event.LedgerClosedAt != "" {
+		if t, err := time.Parse(time.RFC3339, event.LedgerClosedAt); err == nil {
+			return t.Unix()
+		}
+	}
+	slog.Warn("Could not parse event ledgerClosedAt; looking up ledger close time",
+		"eventId", event.ID, "ledger", event.Ledger, "ledgerClosedAt", event.LedgerClosedAt)
+
+	if event.Ledger > 0 {
+		closeTime, err := l.getLedgerCloseTime(ctx, event.Ledger)
+		if err == nil && closeTime > 0 {
+			return closeTime
+		}
+		if err != nil {
+			slog.Warn("Could not look up ledger close time; falling back to current time",
+				"eventId", event.ID, "ledger", event.Ledger, "error", err)
+		}
+	}
+	return time.Now().Unix()
+}
+
 // handleEvent applies one contract event atomically. The event's state
 // change (invoice insert/update), its events_log row — which is what marks
 // the event as processed for de-duplication — and its webhook_deliveries
@@ -554,16 +580,9 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 	}
 	eventName := string(*topicVal.Sym)
 
-	// Parse ledger closed time
-	ledgerClosedAt := time.Now().Unix()
-	if event.LedgerClosedAt != "" {
-		if t, err := time.Parse(time.RFC3339, event.LedgerClosedAt); err == nil {
-			ledgerClosedAt = t.Unix()
-		}
-	}
-
-	var data map[string]interface{}
-	_ = json.Unmarshal([]byte(event.Value), &data) // Unmarshal if it's JSON, ignore if it fails
+	// Resolve the ledger close time from the event, the RPC, or as a last
+	// resort the current clock (issue #1446).
+	ledgerClosedAt := l.resolveLedgerClosedAt(ctx, event)
 
 	// handled tracks whether the event matched a known handler, so the
 	// indexed-event counter is only incremented for events this listener

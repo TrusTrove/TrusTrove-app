@@ -27,25 +27,25 @@ auditConfig:
     # Reason: mitigated by toml@5.0.1 workspace override and 100 KiB response cap in StellarToml.Resolver (see SECURITY.md). Owner: maintainers; Review-by: 2027-02-21
     - GHSA-v5mp-jgw5-2x6j
     # Package: axios (high: ReDoS in fromDataURI data: URL parser)
-    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app code does not pass untrusted data: URIs to axios. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app code does not pass untrusted data: URIs to axios. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-c29m-xwm3-cm6r
     # Package: axios (high: ReDoS in shouldBypassProxy host normalization)
-    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app code does not follow untrusted redirects in Node. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app code does not follow untrusted redirects in Node. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-mghh-pgcx-3jjj
     # Package: axios (high: HTTP/2 adapter bypasses configured DNS lookup and proxy controls)
-    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not use axios HTTP/2 adapter with custom proxy/DNS controls. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app does not use axios HTTP/2 adapter with custom proxy/DNS controls. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-3pq3-5fj3-cg6v
     # Package: axios (high: DoS via unhandled error event in HTTP/2 ClientHttp2Session)
-    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not use the Node HTTP/2 adapter. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app does not use the Node HTTP/2 adapter. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-542g-h47m-68v8
     # Package: axios (high: Node HTTP adapter prototype-pollution gadget via createConnection)
-    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and no untrusted request config objects are merged into axios options. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and no untrusted request config objects are merged into axios options. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-m8m8-qj5v-23w3
     # Package: axios (high: maxRedirects: 0 not enforced by fetch adapter)
-    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not rely on axios maxRedirects: 0 for SSRF protection. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app does not rely on axios maxRedirects: 0 for SSRF protection. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-r4gj-5m52-g5wh
     # Package: axios (high: prototype pollution gadget in toFormData options)
-    # Reason: transitive dependency; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app does not pass untrusted option objects to axios.toFormData. Owner: maintainers; Review-by: 2027-02-21
+    # Reason: transitive dependency; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app does not pass untrusted option objects to axios.toFormData. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-x97p-jq2g-jp4f
     # Package: braces (build-time only via tailwindcss/fast-glob/chokidar/micromatch)
     # Reason: no patched release available yet; build-time tooling only, not shipped in runtime bundle. Owner: maintainers; Review-by: 2027-02-21
@@ -99,8 +99,8 @@ overrides:
   toml: ">=5.0.1 <6"
   # Package: dompurify — overrides dompurify via jspdf to fixed >=3.5.0 (GHSA-cg2g-xh64-v4q7, GHSA-hrxw-jjj6-2g2j). Owner: maintainers; Review-by: 2027-02-21
   dompurify: ">=3.5.0 <4"
-  # Package: axios (resolved 1.20.0) — security patch floor for transitive axios via feaxios/@stellar/stellar-sdk. Owner: maintainers; Review-by: 2027-02-21
-  axios: ">=1.20.0 <2"
+  # Package: axios (patched >=1.21.0, resolved 1.23.0) — security patch floor for transitive axios via feaxios/@stellar/stellar-sdk. Owner: maintainers; Review-by: 2027-02-21
+  axios: ">=1.21.0 <2"
   # Package: follow-redirects (resolved 1.16.2) — security patch floor (see commit 7be1dd5) for transitive axios/http clients. Owner: maintainers; Review-by: 2027-02-21
   follow-redirects: ">=1.16.2 <2"
   # Package: vite (resolved 8.3.7) — security patch floor for Vitest dev/test runner. Owner: maintainers; Review-by: 2027-02-21
