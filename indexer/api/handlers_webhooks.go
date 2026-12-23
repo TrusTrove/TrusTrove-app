@@ -28,12 +28,20 @@ type WebhookSubscription struct {
 	URL         string    `json:"url"`
 	Secret      string    `json:"secret,omitempty"`
 	EventTypes  []string  `json:"event_types"`
-	CreatedAt   time.Time `json:"created_at"`
+	// OrderedDelivery is true when the subscription opted into in-order,
+	// one-at-a-time delivery (#1267).
+	OrderedDelivery bool `json:"ordered_delivery"`
+	// Verified is true once the destination answered the ownership challenge
+	// (#1268). Unverified subscriptions receive no deliveries.
+	Verified  bool      `json:"verified"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type CreateWebhookRequest struct {
 	URL        string   `json:"url"`
 	EventTypes []string `json:"event_types"`
+	// OrderedDelivery opts the subscription into in-order delivery (#1267).
+	OrderedDelivery bool `json:"ordered_delivery"`
 }
 
 // WebhookDeliveryAttempt is the redacted, owner-visible view of a delivery
@@ -70,13 +78,15 @@ func isSafeURL(urlString string) bool {
 }
 
 // Database access functions are isolated in variables to allow mocking in tests.
-var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string) (WebhookSubscription, error) {
+var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string, ordered bool) (WebhookSubscription, error) {
 	var sub WebhookSubscription
+	// verified_at stays NULL: the destination must answer the ownership
+	// challenge (POST /webhooks/{id}/verify) before deliveries start.
 	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, user_address, target_url, signing_secret, event_types, created_at
-	`, userAddr, u, secret, eventTypes).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.CreatedAt)
+		INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types, ordered_delivery)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, user_address, target_url, signing_secret, event_types, ordered_delivery, created_at
+	`, userAddr, u, secret, eventTypes, ordered).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.OrderedDelivery, &sub.CreatedAt)
 	if err == nil {
 		if db.Pool != nil {
 			_ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created")
@@ -87,7 +97,7 @@ var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eve
 
 var getWebhookSubs = func(ctx context.Context, userAddr string) ([]WebhookSubscription, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, user_address, target_url, event_types, created_at
+		SELECT id, user_address, target_url, event_types, ordered_delivery, verified_at IS NOT NULL, created_at
 		FROM webhook_subscriptions
 		WHERE user_address = $1
 		ORDER BY created_at DESC
@@ -100,7 +110,7 @@ var getWebhookSubs = func(ctx context.Context, userAddr string) ([]WebhookSubscr
 	subs := []WebhookSubscription{}
 	for rows.Next() {
 		var sub WebhookSubscription
-		if err := rows.Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.EventTypes, &sub.CreatedAt); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.EventTypes, &sub.OrderedDelivery, &sub.Verified, &sub.CreatedAt); err != nil {
 			return nil, err
 		}
 		subs = append(subs, sub)
@@ -212,7 +222,7 @@ func (h *APIHandler) HandleCreateWebhook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sub, err := createWebhookSub(r.Context(), userAddr, req.URL, secret, req.EventTypes)
+	sub, err := createWebhookSub(r.Context(), userAddr, req.URL, secret, req.EventTypes, req.OrderedDelivery)
 	if err != nil {
 		internalError(w, r, "failed to create webhook subscription", err)
 		return
@@ -435,6 +445,10 @@ func (h *APIHandler) HandleTestWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found || sub == nil {
 		http.Error(w, "webhook not found", http.StatusNotFound)
+		return
+	}
+	if sub.VerifiedAt == nil {
+		http.Error(w, "webhook destination is not verified; call POST /webhooks/{id}/verify first", http.StatusConflict)
 		return
 	}
 	eventID := "test-" + uuid.NewString()
