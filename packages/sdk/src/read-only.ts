@@ -45,7 +45,11 @@ export type ReadOnlyInvoiceClient = Pick<
 /** Pool reads exposed by the read-only factory. */
 export type ReadOnlyPoolClient = Pick<
   PoolClient,
-  "getStats" | "getLPPosition" | "getUtilizationRate"
+  | "getStats"
+  | "getLPPosition"
+  | "getUtilizationRate"
+  | "getSupportedAssets"
+  | "getAssetMetadata"
 >;
 
 /** Registry reads exposed by the read-only factory. */
@@ -216,6 +220,8 @@ export function createReadOnlyClient(
           "getStats",
           "getLPPosition",
           "getUtilizationRate",
+          "getSupportedAssets",
+          "getAssetMetadata",
         ] as const),
       );
     },
