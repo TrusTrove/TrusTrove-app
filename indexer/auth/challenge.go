@@ -208,7 +208,7 @@ func VerifyChallenge(signedXDR string, serverKP *keypair.Full, passphrase string
 func VerifyChallengeWithStore(ctx context.Context, store NonceStore, signedXDR string, serverKP *keypair.Full, passphrase string) (string, error) {
 	genericTx, err := txnbuild.TransactionFromXDR(signedXDR)
 	if err != nil {
-		return "", fmt.Errorf("%w: failed to parse XDR: %v", ErrMalformedChallenge, err)
+		return "", fmt.Errorf("%w: failed to parse XDR: %w", ErrMalformedChallenge, err)
 	}
 
 	tx, ok := genericTx.Transaction()
