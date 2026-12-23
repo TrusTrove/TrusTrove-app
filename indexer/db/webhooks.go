@@ -21,8 +21,16 @@ type WebhookSubscription struct {
 	PreviousSigningSecret *string    `json:"previous_signing_secret,omitempty"`
 	PreviousSecretExpires *time.Time `json:"previous_secret_expires_at,omitempty"`
 	Active                bool       `json:"active"`
-	CreatedAt             time.Time  `json:"created_at"`
-	UpdatedAt             time.Time  `json:"updated_at"`
+	// OrderedDelivery makes the worker send this subscription's events one at a
+	// time in indexed order (#1267).
+	OrderedDelivery bool `json:"ordered_delivery"`
+	// VerifiedAt is set once the destination echoed the ownership challenge
+	// (#1268). Unverified subscriptions receive no deliveries. ChallengeToken
+	// is only ever sent to the destination, never returned over the API.
+	VerifiedAt     *time.Time `json:"verified_at,omitempty"`
+	ChallengeToken string     `json:"-"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // DefaultClaimLockTTL is how long ClaimPendingDeliveries holds a row for a
@@ -69,8 +77,8 @@ const deliveryColumns = `
 // CreateWebhookSubscription inserts a new webhook subscription.
 func CreateWebhookSubscription(ctx context.Context, sub *WebhookSubscription) error {
 	query := `
-		INSERT INTO webhook_subscriptions (target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO webhook_subscriptions (target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, verified_at)
+		VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
 		RETURNING id, created_at, updated_at
 	`
 	eventTypesArray := pgtype.Array[pgtype.Text]{
@@ -93,7 +101,7 @@ func CreateWebhookSubscription(ctx context.Context, sub *WebhookSubscription) er
 // GetWebhookSubscriptionByID retrieves a webhook subscription by ID.
 func GetWebhookSubscriptionByID(ctx context.Context, id uuid.UUID) (*WebhookSubscription, error) {
 	query := `
-		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
+		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, ordered_delivery, verified_at, challenge_token, created_at, updated_at
 		FROM webhook_subscriptions WHERE id = $1
 	`
 	var sub WebhookSubscription
@@ -101,7 +109,7 @@ func GetWebhookSubscriptionByID(ctx context.Context, id uuid.UUID) (*WebhookSubs
 	var prevSecret *string
 	var prevExpires *time.Time
 	err := Pool.QueryRow(ctx, query, id).Scan(
-		&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &prevSecret, &prevExpires, &sub.Active, &sub.CreatedAt, &sub.UpdatedAt,
+		&sub.ID, &sub.TargetURL, &eventTypesArray, &sub.SigningSecret, &prevSecret, &prevExpires, &sub.Active, &sub.OrderedDelivery, &sub.VerifiedAt, &sub.ChallengeToken, &sub.CreatedAt, &sub.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -120,7 +128,7 @@ func ListActiveWebhookSubscriptionsForEvent(ctx context.Context, eventType strin
 	query := `
 		SELECT id, target_url, event_types, signing_secret, previous_signing_secret, previous_secret_expires_at, active, created_at, updated_at
 		FROM webhook_subscriptions
-		WHERE active = TRUE AND paused = FALSE AND event_types @> ARRAY[$1]::text[]
+		WHERE active = TRUE AND paused = FALSE AND verified_at IS NOT NULL AND event_types @> ARRAY[$1]::text[]
 	`
 	rows, err := Pool.Query(ctx, query, eventType)
 	if err != nil {
@@ -310,6 +318,13 @@ func ClaimPendingDeliveries(ctx context.Context, limit int, lockFor time.Duratio
 				AND (wd.locked_until IS NULL OR wd.locked_until < CURRENT_TIMESTAMP)
 				AND ws.active = TRUE
 				AND ws.paused = FALSE
+				AND ws.verified_at IS NOT NULL
+				AND (ws.ordered_delivery = FALSE OR NOT EXISTS (
+					SELECT 1 FROM webhook_deliveries earlier
+					WHERE earlier.subscription_id = wd.subscription_id
+						AND earlier.status = 'pending'
+						AND earlier.id < wd.id
+				))
 			ORDER BY wd.next_attempt_at ASC
 			LIMIT $1
 			FOR UPDATE OF wd SKIP LOCKED
@@ -577,4 +592,19 @@ func RotateWebhookSubscriptionSecret(ctx context.Context, id uuid.UUID, userAddr
 	}
 	sub.EventTypes = textArrayToSlice(eventTypesArray)
 	return &sub, nil
+}
+
+// MarkWebhookSubscriptionVerified records that the destination proved
+// ownership by echoing the challenge. It reports false when the subscription
+// does not exist or belongs to another user.
+func MarkWebhookSubscriptionVerified(ctx context.Context, id uuid.UUID, userAddr string) (bool, error) {
+	tag, err := Pool.Exec(ctx, `
+		UPDATE webhook_subscriptions
+		SET verified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+		WHERE id = $1 AND user_address = $2
+	`, id, userAddr)
+	if err != nil {
+		return false, fmt.Errorf("db: verify webhook subscription: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }

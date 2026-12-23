@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -135,7 +136,8 @@ func RecoveryMiddleware() func(http.Handler) http.Handler {
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Set("X-Request-Id", middleware.GetReqID(r.Context()))
 					w.WriteHeader(http.StatusInternalServerError)
-					_, _ = w.Write([]byte(`{"error": "internal server error"}`))
+					body, _ := json.Marshal(map[string]string{"error": "internal server error", "request_id": middleware.GetReqID(r.Context())})
+					_, _ = w.Write(body)
 				}
 			}()
 			next.ServeHTTP(w, r)
@@ -412,6 +414,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	// Global middleware
 	r.Use(middleware.RequestID)
 	r.Use(AccessLogMiddleware())
+	r.Use(ErrorRequestIDMiddleware())
 	r.Use(indexermiddleware.PrometheusMiddleware)
 	r.Use(RecoveryMiddleware())
 	r.Use(TrustedProxyMiddleware(h.cfg.TrustedProxyCIDRs))
@@ -507,6 +510,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Get("/webhooks/{id}/deliveries", h.HandleGetWebhookDeliveries)
 		r.Get("/webhooks/{id}/audit", h.HandleGetWebhookAuditLogs)
 		r.Post("/webhooks/{id}/test", h.HandleTestWebhook)
+		r.Post("/webhooks/{id}/verify", h.HandleVerifyWebhook)
 		r.Post("/webhooks/{id}/deliveries/{deliveryId}/retry", h.HandleRetryWebhookDelivery)
 		r.Post("/webhooks/{id}/rotate-secret", h.HandleRotateWebhookSecret)
 		r.Delete("/webhooks/{id}", h.HandleDeleteWebhook)
@@ -549,13 +553,6 @@ func AccessLogMiddleware() func(http.Handler) http.Handler {
 		})
 	}
 }
-
-// Aliases for callers/tests that refer to the slog access logger by other
-// common names.
-func SlogAccessLogMiddleware() func(http.Handler) http.Handler { return AccessLogMiddleware() }
-func SlogLoggerMiddleware() func(http.Handler) http.Handler    { return AccessLogMiddleware() }
-func RequestLoggerMiddleware() func(http.Handler) http.Handler { return AccessLogMiddleware() }
-func LoggingMiddleware() func(http.Handler) http.Handler       { return AccessLogMiddleware() }
 
 func metricsTokenMiddleware(expected string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
