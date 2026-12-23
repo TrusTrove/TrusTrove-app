@@ -29,6 +29,8 @@ var configEnvNames = []string{
 	"PORT",
 	"ALLOWED_ORIGINS",
 	"CORS_ALLOWED_ORIGINS",
+	"CORS_MAX_AGE",
+	"AUTH_NONCE_STORE",
 	"TRUSTED_PROXY_CIDRS",
 	"RATE_LIMIT_RPS",
 	"WEBHOOK_WORKER_CONCURRENCY",
@@ -312,6 +314,43 @@ func TestLoadConfigAcceptsNumericEnvBounds(t *testing.T) {
 				t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestLoadConfigCORSMaxAgeAndNonceStore covers the settings added for issues
+// #1432 and #1435.
+func TestLoadConfigCORSMaxAgeAndNonceStore(t *testing.T) {
+	env := requiredConfigEnv()
+	setConfigEnv(t, env)
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig defaults: %v", err)
+	}
+	if cfg.CORSMaxAge != 600 {
+		t.Errorf("default CORSMaxAge = %d, want 600", cfg.CORSMaxAge)
+	}
+	if cfg.AuthNonceStore != "memory" {
+		t.Errorf("default AuthNonceStore = %q, want memory", cfg.AuthNonceStore)
+	}
+
+	env["CORS_MAX_AGE"] = "120"
+	env["AUTH_NONCE_STORE"] = " Postgres "
+	setConfigEnv(t, env)
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig explicit: %v", err)
+	}
+	if cfg.CORSMaxAge != 120 {
+		t.Errorf("CORSMaxAge = %d, want 120", cfg.CORSMaxAge)
+	}
+	if cfg.AuthNonceStore != "postgres" {
+		t.Errorf("AuthNonceStore = %q, want postgres", cfg.AuthNonceStore)
+	}
+
+	env["AUTH_NONCE_STORE"] = "redis"
+	setConfigEnv(t, env)
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "AUTH_NONCE_STORE") {
+		t.Fatalf("expected invalid AUTH_NONCE_STORE error, got %v", err)
 	}
 }
 

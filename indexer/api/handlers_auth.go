@@ -1,11 +1,13 @@
 package api
 
 import (
-	"fmt"
+	"errors"
+	"log/slog"
 	"net/http"
 
 	"trusttrove/indexer/auth"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/stellar/go-stellar-sdk/keypair"
 )
 
@@ -23,7 +25,7 @@ func (h *APIHandler) HandleGetAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	xdrString, err := auth.GenerateChallenge(h.serverKP, address, h.cfg.NetworkPassphrase)
+	xdrString, err := auth.GenerateChallengeWithStore(r.Context(), h.authNonceStore(), h.serverKP, address, h.cfg.NetworkPassphrase)
 	if err != nil {
 		// The raw error can disclose signing internals; log it and return a
 		// generic message (issue #921).
@@ -51,9 +53,15 @@ func (h *APIHandler) HandlePostAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientAddr, err := auth.VerifyChallenge(body.Transaction, h.serverKP, h.cfg.NetworkPassphrase)
+	clientAddr, err := auth.VerifyChallengeWithStore(r.Context(), h.authNonceStore(), body.Transaction, h.serverKP, h.cfg.NetworkPassphrase)
 	if err != nil {
-		writeErrorResponse(w, r, http.StatusUnauthorized, "UNAUTHORIZED", fmt.Sprintf("challenge verification failed: %s", err.Error()), nil)
+		// Keep the detailed error server-side and return only a stable
+		// client message so XDR/library internals never leak (#1433).
+		slog.WarnContext(r.Context(), "challenge verification failed",
+			"error", err,
+			"request_id", middleware.GetReqID(r.Context()),
+		)
+		writeErrorResponse(w, r, http.StatusUnauthorized, "UNAUTHORIZED", verificationErrorMessage(err), nil)
 		return
 	}
 
@@ -88,4 +96,29 @@ func (h *APIHandler) HandleGetAuthSession(w http.ResponseWriter, r *http.Request
 		"expiry":    session.Expiry,
 		"network":   h.cfg.NetworkPassphrase,
 	})
+}
+
+// verificationErrorMessage maps a VerifyChallenge error to one of a small set
+// of stable client messages. Unknown errors fall back to a generic message.
+func verificationErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, auth.ErrMalformedChallenge):
+		return "malformed challenge transaction"
+	case errors.Is(err, auth.ErrExpiredChallenge):
+		return "challenge has expired"
+	case errors.Is(err, auth.ErrBadSignature):
+		return "invalid challenge signature"
+	case errors.Is(err, auth.ErrNonceReplayed):
+		return "challenge has already been used"
+	default:
+		return "challenge verification failed"
+	}
+}
+
+// authNonceStore returns the handler's configured nonce store.
+func (h *APIHandler) authNonceStore() auth.NonceStore {
+	if h.nonceStore != nil {
+		return h.nonceStore
+	}
+	return auth.DefaultNonceStore()
 }

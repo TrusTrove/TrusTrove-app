@@ -58,7 +58,7 @@ func TestInvoiceStatusConstraintMatchesDocumentedLifecycle(t *testing.T) {
 
 	for _, file := range []string{
 		"migrations/012_add_integrity_constraints.sql",
-		"migrations/030_report_invalid_invoice_status.sql",
+		"migrations/031_report_invalid_invoice_status.sql",
 	} {
 		got := statusesInSQL(t, file)
 		if strings.Join(got, ",") != strings.Join(documented, ",") {
