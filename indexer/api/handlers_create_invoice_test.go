@@ -332,10 +332,11 @@ func TestHandleCreateInvoice_FailedReturns422(t *testing.T) {
 			},
 		},
 	}
-	resultXDR, err := failedResult.MarshalBase64()
+	resultBytes, err := failedResult.MarshalBinary()
 	if err != nil {
 		t.Fatalf("marshal failed TransactionResult: %v", err)
 	}
+	resultXDR := base64.StdEncoding.EncodeToString(resultBytes)
 
 	decoded := describeTransactionFailure(resultXDR)
 	for _, want := range []string{

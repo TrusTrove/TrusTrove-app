@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import {
+  Address,
+  nativeToScVal,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { InvoiceClient } from "./invoice.js";
 
 vi.mock("../base.js", () => {
@@ -204,22 +209,15 @@ describe("InvoiceClient", () => {
       const args = vi.mocked(client["writeContract"]).mock
         .calls[0][1] as xdr.ScVal[];
       expect(args).toHaveLength(6);
-      expect(args[5]).toEqual(
-        xdr.ScVal.scvBytes(Buffer.from(memoHash, "hex")),
-      );
+      expect(args[5]).toEqual(xdr.ScVal.scvBytes(Buffer.from(memoHash, "hex")));
     });
 
     it("rejects a non-contract funding asset without submitting", async () => {
       await expect(
-        client.create(
-          issuer,
-          buyer,
-          1000n,
-          1234567890,
-          signer,
-          signer,
-        ),
-      ).rejects.toThrow("fundingAsset must be a valid Stellar contract address");
+        client.create(issuer, buyer, 1000n, 1234567890, signer, signer),
+      ).rejects.toThrow(
+        "fundingAsset must be a valid Stellar contract address",
+      );
       expect(client["writeContract"]).not.toHaveBeenCalled();
     });
 

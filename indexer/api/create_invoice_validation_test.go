@@ -35,7 +35,7 @@ func TestCalculateCreateInvoiceFee(t *testing.T) {
 		{name: "rounds up fractional stroop", baseFee: 100, resourceFee: 1, marginBps: 1500, want: 117},
 		{name: "max uint32 without margin", baseFee: int64(math.MaxUint32), want: math.MaxUint32},
 		{name: "overflows uint32", baseFee: int64(math.MaxUint32), resourceFee: 1, wantErr: true},
-		{name: "margin overflows uint32", baseFee: 1_000_000_000, resourceFee: 1_000_000_000, marginBps: 10_000, wantErr: true},
+		{name: "margin overflows uint32", baseFee: 2_000_000_000, resourceFee: 2_000_000_000, marginBps: 10_000, wantErr: true},
 		{name: "negative base fee", baseFee: -1, wantErr: true},
 		{name: "negative resource fee", resourceFee: -1, wantErr: true},
 		{name: "margin out of range", marginBps: 10_001, wantErr: true},

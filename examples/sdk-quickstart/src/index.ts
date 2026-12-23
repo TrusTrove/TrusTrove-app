@@ -42,7 +42,9 @@ const FRIENDBOT_URL =
 const CREATE_INVOICE = process.env.CREATE_INVOICE === "true";
 const FUNDING_ASSET_CONTRACT_ID = process.env.FUNDING_ASSET_CONTRACT_ID ?? "";
 const BUYER_PUBLIC_KEY = process.env.BUYER_PUBLIC_KEY ?? SIGNER_PUBLIC_KEY;
-const FACE_VALUE_STROOPS = BigInt(process.env.FACE_VALUE_STROOPS ?? "100000000");
+const FACE_VALUE_STROOPS = BigInt(
+  process.env.FACE_VALUE_STROOPS ?? "100000000",
+);
 const DUE_DATE = process.env.DUE_DATE
   ? Number(process.env.DUE_DATE)
   : Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;

@@ -37,7 +37,7 @@
 | `JWT_SECRET`                             | Backend only       | Secret for JWT signing                                    | `your-secret-here`                                   |
 | `JWT_EXPIRY_HOURS`                       | Backend only       | JWT token expiry, 1-720 hours                             | `24`                                                 |
 | `RATE_LIMIT_RPS`                         | Backend only       | Per-client rate limit, 1-100000 req/s                     | `10`                                                 |
-| `INVOICE_FEE_MARGIN_BPS`                 | Backend only       | Fee margin in basis points, 0-10000 (0 disables)         | `1500`                                               |
+| `INVOICE_FEE_MARGIN_BPS`                 | Backend only       | Fee margin in basis points, 0-10000 (0 disables)          | `1500`                                               |
 | `ALLOWED_ORIGINS`                        | Backend only       | Allowed CORS origins for the indexer API                  | `https://trustrove.vercel.app,http://localhost:3000` |
 | `TRUSTTROVE_PUBLIC_KEY`                  | CLI                | Stellar public key for CLI simulations                    | `GABC...`                                            |
 | `TRUSTTROVE_POOL_CONTRACT_ID`            | CLI                | Pool contract ID override for CLI                         | `CAKE...`                                            |
