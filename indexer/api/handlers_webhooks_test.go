@@ -21,7 +21,7 @@ func TestHandleCreateWebhook(t *testing.T) {
 	// Mock DB function
 	origCreate := createWebhookSub
 	defer func() { createWebhookSub = origCreate }()
-	createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string) (WebhookSubscription, error) {
+	createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string, ordered bool) (WebhookSubscription, error) {
 		return WebhookSubscription{
 			ID:          uuid.MustParse("00000000-0000-0000-0000-000000000001"),
 			UserAddress: userAddr,
@@ -332,7 +332,8 @@ func TestHandleTestWebhook(t *testing.T) {
 	id := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	getWebhookSubByOwner = func(ctx context.Context, gotID uuid.UUID, userAddr string) (*db.WebhookSubscription, bool, error) {
 		if gotID == id && userAddr == "GADDR..." {
-			return &db.WebhookSubscription{ID: id, Active: true}, true, nil
+			verified := time.Now()
+			return &db.WebhookSubscription{ID: id, Active: true, VerifiedAt: &verified}, true, nil
 		}
 		return nil, false, nil
 	}

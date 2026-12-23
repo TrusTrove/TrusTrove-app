@@ -729,6 +729,11 @@ paths:
         `trustrove_webhook_delivery_latency_seconds` (enqueue to attempt end),
         both labelled only by `outcome` (`delivered`, `retried`,
         `dead_lettered`); subscription URLs and secrets are never used as labels.
+        Request durations are exposed per route as
+        `trustrove_http_route_request_duration_seconds` with the bounded labels
+        `method` (standard verbs, otherwise `OTHER`), `route` (the matched route
+        template such as `/invoices/{id}`, or `unmatched`; never the raw path)
+        and `status` (response code).
       security: []
       responses:
         "200":
@@ -1018,9 +1023,19 @@ paths:
                   type: array
                   items:
                     type: string
+                ordered_delivery:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Opt in to in-order delivery. The subscription's events are
+                    sent one at a time in indexed order and a failing delivery
+                    is retried before any later one is attempted; other
+                    subscriptions are not blocked.
       responses:
         '201':
-          description: Webhook created
+          description: >-
+            Webhook created. It is unverified (`verified: false`) and receives
+            no deliveries until `POST /webhooks/{id}/verify` succeeds.
     get:
       tags: [Webhooks]
       summary: List webhook subscriptions
@@ -1028,7 +1043,8 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: List of webhooks
+          description: >-
+            List of webhooks, each with `ordered_delivery` and `verified`.
   /webhooks/{id}:
     delete:
       tags: [Webhooks]
@@ -1144,6 +1160,8 @@ paths:
       responses:
         '202':
           description: Test delivery queued
+        '409':
+          description: The destination is not verified yet (see `POST /webhooks/{id}/verify`)
           content:
             application/json:
               schema:
@@ -1160,6 +1178,59 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         '404':
           $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/verify:
+    post:
+      tags: [Webhooks]
+      summary: Prove ownership of a webhook destination
+      description: >-
+        Sends a JSON body with `type` (`webhook.verification`),
+        `subscription_id` and `challenge` to the destination URL (5 second
+        timeout, redirects are not followed). The destination must answer 2xx
+        with JSON `{"challenge": "<the same token>"}`. The token is random,
+        stored server side and never returned by the API, so only the party
+        that controls the destination can complete the check. Unverified
+        subscriptions receive no deliveries and cannot queue test events (409).
+        Calling this on a verified subscription is a no-op.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Destination verified
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  verified: { type: boolean }
+                required: [id, verified]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '422':
+          description: The destination did not echo the challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  verified: { type: boolean }
+                  error: { type: string }
+                  detail: { type: string }
+                required: [id, verified, error]
         '429':
           $ref: "#/components/responses/RateLimited"
   /webhooks/{id}/deliveries/{deliveryId}/retry:
