@@ -11,6 +11,7 @@ import (
 
 	"trusttrove/indexer/config"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 )
@@ -290,5 +291,72 @@ func TestHandlePostAuth_RejectsUnknownFieldsAndTrailingData(t *testing.T) {
 				t.Errorf("got status %d, want %d", w.Code, http.StatusBadRequest)
 			}
 		})
+	}
+}
+
+func signedAuthTestToken(t *testing.T, secret string, method jwt.SigningMethod, claims jwt.MapClaims) string {
+	t.Helper()
+	token := jwt.NewWithClaims(method, claims)
+	signed, err := token.SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("sign test token: %v", err)
+	}
+	return signed
+}
+
+func serveAuthMiddleware(secret, token string) *httptest.ResponseRecorder {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rr := httptest.NewRecorder()
+	AuthMiddleware(secret)(next).ServeHTTP(rr, req)
+	return rr
+}
+
+// TestAuthMiddleware_RejectsTokenWithoutExp covers #1427: a token without an
+// exp claim must not be accepted as valid forever.
+func TestAuthMiddleware_RejectsTokenWithoutExp(t *testing.T) {
+	secret := "test-jwt-secret-for-unit-tests"
+	token := signedAuthTestToken(t, secret, jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "GCLIENT123",
+		"iat": time.Now().Unix(),
+	})
+
+	rr := serveAuthMiddleware(secret, token)
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("token without exp: got status %d, want %d", rr.Code, http.StatusUnauthorized)
+	}
+}
+
+// TestAuthMiddleware_RejectsHS512Token covers #1427: only HS256 tokens signed
+// with the server secret may be accepted, even if the signature is otherwise
+// valid.
+func TestAuthMiddleware_RejectsHS512Token(t *testing.T) {
+	secret := "test-jwt-secret-for-unit-tests"
+	token := signedAuthTestToken(t, secret, jwt.SigningMethodHS512, jwt.MapClaims{
+		"sub": "GCLIENT123",
+		"exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(),
+	})
+
+	rr := serveAuthMiddleware(secret, token)
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("HS512 token: got status %d, want %d", rr.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestAuthMiddleware_AcceptsHS256TokenWithExp(t *testing.T) {
+	secret := "test-jwt-secret-for-unit-tests"
+	token := signedAuthTestToken(t, secret, jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "GCLIENT123",
+		"exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(),
+	})
+
+	rr := serveAuthMiddleware(secret, token)
+	if rr.Code != http.StatusOK {
+		t.Errorf("valid HS256 token: got status %d, want %d", rr.Code, http.StatusOK)
 	}
 }

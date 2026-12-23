@@ -5,10 +5,12 @@ import (
 	"testing"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/strkey"
 )
 
 var configEnvNames = []string{
 	"APP_ENV",
+	"ALLOW_GENERATED_SECRETS",
 	"STELLAR_NETWORK",
 	"HORIZON_URL",
 	"SOROBAN_RPC_URL",
@@ -42,17 +44,29 @@ func setConfigEnv(t *testing.T, values map[string]string) {
 	}
 }
 
+func testStrkey(version strkey.VersionByte, fill byte) string {
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = fill + byte(i)
+	}
+	encoded, err := strkey.Encode(version, raw)
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}
+
 func requiredConfigEnv() map[string]string {
 	return map[string]string{
 		"STELLAR_NETWORK":      "testnet",
 		"HORIZON_URL":          "https://horizon.example",
 		"SOROBAN_RPC_URL":      "https://rpc.example",
 		"NETWORK_PASSPHRASE":   "Test SDF Network ; September 2015",
-		"REGISTRY_CONTRACT_ID": "registry",
-		"INVOICE_CONTRACT_ID":  "invoice",
-		"POOL_CONTRACT_ID":     "pool",
-		"ESCROW_CONTRACT_ID":   "escrow",
-		"USDC_ISSUER":          "issuer",
+		"REGISTRY_CONTRACT_ID": testStrkey(strkey.VersionByteContract, 1),
+		"INVOICE_CONTRACT_ID":  testStrkey(strkey.VersionByteContract, 2),
+		"POOL_CONTRACT_ID":     testStrkey(strkey.VersionByteContract, 3),
+		"ESCROW_CONTRACT_ID":   testStrkey(strkey.VersionByteContract, 4),
+		"USDC_ISSUER":          testStrkey(strkey.VersionByteAccountID, 5),
 		"USDC_ASSET_CODE":      "USDC",
 		"DATABASE_URL":         "postgres://localhost/test",
 	}
@@ -145,7 +159,8 @@ func TestLoadConfig(t *testing.T) {
 			env: func() map[string]string {
 				env := requiredConfigEnv()
 				env["APP_ENV"] = "production"
-				env["JWT_SECRET"] = "configured-secret"
+				env["JWT_SECRET"] = "0123456789abcdef0123456789abcdef"
+
 				env["SERVER_SEED"] = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
 				env["INDEXER_POLL_INTERVAL_MS"] = "2500"
 				env["JWT_EXPIRY_HOURS"] = "12"
@@ -158,7 +173,7 @@ func TestLoadConfig(t *testing.T) {
 				return env
 			}(),
 			check: func(t *testing.T, cfg *Config) {
-				if cfg.JWTSecret != "configured-secret" || cfg.JWTSecretGenerated {
+				if cfg.JWTSecret != "0123456789abcdef0123456789abcdef" || cfg.JWTSecretGenerated {
 					t.Errorf("JWT secret = %q, generated = %v; want configured secret and false", cfg.JWTSecret, cfg.JWTSecretGenerated)
 				}
 				if cfg.ServerSeedGenerated || cfg.ServerSeed == "" {
@@ -332,4 +347,205 @@ func TestLoadConfigReportsEveryInvalidNumericEnv(t *testing.T) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
 	}
+}
+
+// TestLoadConfigRequiresLongJWTSecretInProduction covers #1428: a production
+// JWT_SECRET shorter than 32 bytes must fail startup, while a 32-byte secret
+// and the development fallback are accepted.
+func TestLoadConfigRequiresLongJWTSecretInProduction(t *testing.T) {
+	t.Run("production rejects short secret", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["APP_ENV"] = "production"
+		env["JWT_SECRET"] = "short-secret"
+		env["SERVER_SEED"] = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err == nil {
+			t.Fatalf("LoadConfig accepted a short production JWT_SECRET; config = %+v", cfg)
+		}
+		if cfg != nil {
+			t.Fatalf("LoadConfig config = %+v, want nil on error", cfg)
+		}
+		for _, want := range []string{"JWT_SECRET", "32", "openssl rand -hex 32"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not mention %s", err, want)
+			}
+		}
+	})
+
+	t.Run("production accepts 32-byte secret", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["APP_ENV"] = "production"
+		env["JWT_SECRET"] = strings.Repeat("a", 32)
+		env["SERVER_SEED"] = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+		setConfigEnv(t, env)
+
+		if _, err := LoadConfig(); err != nil {
+			t.Fatalf("LoadConfig rejected a 32-byte production JWT_SECRET: %v", err)
+		}
+	})
+
+	t.Run("development keeps generated fallback", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["APP_ENV"] = "development"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		if !cfg.JWTSecretGenerated || len(cfg.JWTSecret) != 64 {
+			t.Errorf("JWT fallback = (%q, %v); want 64-character generated secret", cfg.JWTSecret, cfg.JWTSecretGenerated)
+		}
+	})
+}
+
+// TestLoadConfigFailsClosedForNonDevelopmentAppEnv covers #1429: unknown or
+// production-like APP_ENV values must require secrets unless generation is
+// explicitly allowed.
+func TestLoadConfigFailsClosedForNonDevelopmentAppEnv(t *testing.T) {
+	t.Run("staging without secrets fails", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["APP_ENV"] = "staging"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err == nil {
+			t.Fatalf("LoadConfig accepted APP_ENV=staging without secrets; config = %+v", cfg)
+		}
+		if cfg != nil {
+			t.Fatalf("LoadConfig config = %+v, want nil on error", cfg)
+		}
+		for _, want := range []string{"missing required environment variables", "JWT_SECRET", "SERVER_SEED"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not mention %s", err, want)
+			}
+		}
+	})
+
+	t.Run("development keeps fallback", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["APP_ENV"] = "development"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		if !cfg.JWTSecretGenerated || !cfg.ServerSeedGenerated {
+			t.Errorf("generated secrets = (%v, %v); want both generated in development", cfg.JWTSecretGenerated, cfg.ServerSeedGenerated)
+		}
+	})
+
+	t.Run("explicit ALLOW_GENERATED_SECRETS=true permits generation", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["APP_ENV"] = "staging"
+		env["ALLOW_GENERATED_SECRETS"] = "true"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		if !cfg.JWTSecretGenerated || !cfg.ServerSeedGenerated {
+			t.Errorf("generated secrets = (%v, %v); want both generated with ALLOW_GENERATED_SECRETS=true", cfg.JWTSecretGenerated, cfg.ServerSeedGenerated)
+		}
+	})
+}
+
+// TestLoadConfigValidatesContractIDsIssuerAndNetwork covers #1430: bad contract
+// IDs, a bad USDC issuer, and a network/passphrase mismatch fail startup, and
+// all problems are reported in one error.
+func TestLoadConfigValidatesContractIDsIssuerAndNetwork(t *testing.T) {
+	t.Run("each invalid contract id names the variable", func(t *testing.T) {
+		cases := []string{"REGISTRY_CONTRACT_ID", "INVOICE_CONTRACT_ID", "POOL_CONTRACT_ID", "ESCROW_CONTRACT_ID"}
+		for _, name := range cases {
+			t.Run(name, func(t *testing.T) {
+				env := requiredConfigEnv()
+				env[name] = "not-a-contract-id"
+				setConfigEnv(t, env)
+
+				cfg, err := LoadConfig()
+				if err == nil {
+					t.Fatalf("LoadConfig accepted invalid %s; config = %+v", name, cfg)
+				}
+				if cfg != nil {
+					t.Fatalf("LoadConfig config = %+v, want nil on error", cfg)
+				}
+				if !strings.Contains(err.Error(), name) {
+					t.Errorf("error %q does not name the variable %s", err, name)
+				}
+			})
+		}
+	})
+
+	t.Run("bad USDC issuer fails", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["USDC_ISSUER"] = "not-an-issuer"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err == nil {
+			t.Fatalf("LoadConfig accepted an invalid USDC_ISSUER; config = %+v", cfg)
+		}
+		if cfg != nil {
+			t.Fatalf("LoadConfig config = %+v, want nil on error", cfg)
+		}
+		if !strings.Contains(err.Error(), "USDC_ISSUER") {
+			t.Errorf("error %q does not name USDC_ISSUER", err)
+		}
+	})
+
+	t.Run("mismatched passphrase fails", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["STELLAR_NETWORK"] = "testnet"
+		env["NETWORK_PASSPHRASE"] = "Public Global Stellar Network ; September 2015"
+		setConfigEnv(t, env)
+
+		cfg, err := LoadConfig()
+		if err == nil {
+			t.Fatalf("LoadConfig accepted a mismatched NETWORK_PASSPHRASE; config = %+v", cfg)
+		}
+		if cfg != nil {
+			t.Fatalf("LoadConfig config = %+v, want nil on error", cfg)
+		}
+		for _, want := range []string{"NETWORK_PASSPHRASE", "STELLAR_NETWORK"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not mention %s", err, want)
+			}
+		}
+	})
+
+	t.Run("custom network allows custom passphrase with warning", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["STELLAR_NETWORK"] = "customnet"
+		env["NETWORK_PASSPHRASE"] = "My Custom Network ; 2024"
+		setConfigEnv(t, env)
+
+		if _, err := LoadConfig(); err != nil {
+			t.Fatalf("LoadConfig rejected a custom network passphrase: %v", err)
+		}
+	})
+
+	t.Run("all problems reported in one error", func(t *testing.T) {
+		env := requiredConfigEnv()
+		env["REGISTRY_CONTRACT_ID"] = "bad-registry"
+		env["USDC_ISSUER"] = "bad-issuer"
+		env["NETWORK_PASSPHRASE"] = "wrong passphrase"
+		setConfigEnv(t, env)
+
+		// Pin known network name that a previous subtest may have changed.
+		t.Setenv("STELLAR_NETWORK", "testnet")
+
+		_, err := LoadConfig()
+		if err == nil {
+			t.Fatal("LoadConfig accepted multiple invalid values")
+		}
+		for _, want := range []string{"REGISTRY_CONTRACT_ID", "USDC_ISSUER", "NETWORK_PASSPHRASE"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not mention %s", err, want)
+			}
+		}
+	})
 }

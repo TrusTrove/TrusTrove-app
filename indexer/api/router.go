@@ -46,7 +46,7 @@ func AuthMiddleware(jwtSecret string) func(http.Handler) http.Handler {
 					return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 				}
 				return []byte(jwtSecret), nil
-			})
+			}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
 
 			if err != nil || !token.Valid {
 				http.Error(w, "Unauthorized: invalid or expired token", http.StatusUnauthorized)

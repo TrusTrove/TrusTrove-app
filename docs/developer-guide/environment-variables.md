@@ -34,7 +34,9 @@
 | `INDEXER_CONFIRMATION_DEPTH`             | Backend only       | Reorg buffer; ledgers behind tip (0=off)                  | `3`                                                  |
 | `INDEXER_MAX_LEDGER_LAG`                 | Backend only       | Ledger lag that fails `/ready` once sustained (0=off)     | `100`                                                |
 | `INDEXER_LAG_SUSTAIN_SECONDS`            | Backend only       | Seconds lag must stay above the max before `/ready` fails | `60`                                                 |
-| `JWT_SECRET`                             | Backend only       | Secret for JWT signing                                    | `your-secret-here`                                   |
+| `APP_ENV`                                | Backend only       | Runtime environment; only `development`, `dev`, `test`, `local` may auto-generate secrets | `development`                                        |
+| `ALLOW_GENERATED_SECRETS`                | Backend only       | Set to `true` to allow generated `JWT_SECRET`/`SERVER_SEED` in non-development environments | `false`                                              |
+| `JWT_SECRET`                             | Backend only       | Secret for JWT signing; at least 32 bytes outside development (`openssl rand -hex 32`) | `openssl rand -hex 32`                               |
 | `JWT_EXPIRY_HOURS`                       | Backend only       | JWT token expiry, 1-720 hours                             | `24`                                                 |
 | `RATE_LIMIT_RPS`                         | Backend only       | Per-client rate limit, 1-100000 req/s                     | `10`                                                 |
 | `ALLOWED_ORIGINS`                        | Backend only       | Allowed CORS origins for the indexer API                  | `https://trustrove.vercel.app,http://localhost:3000` |
@@ -46,6 +48,10 @@
 | `FRIENDBOT_URL`                          | Examples           | Friendbot URL for `sdk-quickstart`                        | `https://friendbot.stellar.org`                      |
 
 > **Note:** `INDEXER_POLL_INTERVAL_MS` (100-3600000), `JWT_EXPIRY_HOURS` (1-720) and `RATE_LIMIT_RPS` (1-100000) are validated at startup. A value that is not a whole number, or is outside the range, makes the indexer exit with an error naming the variable and the value; it is never silently replaced by the default. Leave the variable unset to use the default.
+
+> **Note:** `JWT_SECRET` must be at least 32 bytes when `APP_ENV` is not a development environment (`development`, `dev`, `test`, `local`). Generate one with `openssl rand -hex 32`. Outside those development values, `JWT_SECRET` and `SERVER_SEED` are required; startup fails unless both are set or `ALLOW_GENERATED_SECRETS=true` is set explicitly.
+
+> **Note:** At startup the indexer validates `REGISTRY_CONTRACT_ID`, `INVOICE_CONTRACT_ID`, `POOL_CONTRACT_ID` and `ESCROW_CONTRACT_ID` as Stellar contract IDs (`C...`), validates `USDC_ISSUER` as a Stellar account ID (`G...`), and checks that `NETWORK_PASSPHRASE` matches `STELLAR_NETWORK` for known networks (`testnet`, `mainnet`/`public`/`pubnet`, `futurenet`). Unknown networks are treated as custom and only log a warning. All problems are reported in one startup error.
 
 > **Note:** `CSP_ENFORCE` is read by the web app's middleware at request time, so it takes effect on restart or redeploy without a rebuild. See [Security Headers](security-headers.md).
 
