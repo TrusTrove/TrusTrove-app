@@ -174,6 +174,11 @@ type EventListener struct {
 	// pool-stats coalescing) without a live database.
 	handleEventFn func(context.Context, SorobanEvent) error
 
+	// onBackfillProgress, when set, is called with the ledger of each event
+	// BackfillRange has finished applying, so a backfill job can persist how
+	// far it got.
+	onBackfillProgress func(ledger int32)
+
 	// syncPoolStatsFn refreshes the cached pool statistics from chain. It is
 	// called at most once per poll cycle (issue #943) and is injectable so
 	// tests can count syncs without a live RPC.
@@ -496,6 +501,12 @@ func (l *EventListener) pollEvents(ctx context.Context, startLedger int32) (int3
 	return l.pollEventsRange(ctx, startLedger, 0)
 }
 
+// SetBackfillProgress registers a callback that BackfillRange invokes with the
+// ledger of each event it has applied.
+func (l *EventListener) SetBackfillProgress(fn func(ledger int32)) {
+	l.onBackfillProgress = fn
+}
+
 // BackfillRange processes events from the requested ledger range without
 // changing the listener checkpoint.
 func (l *EventListener) BackfillRange(ctx context.Context, startLedger, endLedger int32) error {
@@ -657,6 +668,9 @@ func (l *EventListener) pollEventsRange(ctx context.Context, startLedger, endLed
 			// polls; the transaction and webhook enqueue may finish atomically.
 			if err := l.handleEventFn(context.WithoutCancel(ctx), sorobanEv); err != nil {
 				return startLedger, fmt.Errorf("handle event %s: %w", sorobanEv.ID, err)
+			}
+			if l.onBackfillProgress != nil {
+				l.onBackfillProgress(sorobanEv.Ledger)
 			}
 		}
 		if pastEnd {
