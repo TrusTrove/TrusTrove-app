@@ -23,7 +23,9 @@ overrides:
   parse5: '>=8.1.1 <9'
 
 patchedDependencies:
-  zod@3.25.76: c1def6a341e2b19477d5536519402f8fb4150c8f207c937a8406db367349f2b7
+  zod@3.25.76:
+    hash: c1def6a341e2b19477d5536519402f8fb4150c8f207c937a8406db367349f2b7
+    path: patches/zod@3.25.76.patch
 
 importers:
 
