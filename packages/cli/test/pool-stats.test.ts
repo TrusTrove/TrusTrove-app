@@ -72,18 +72,16 @@ describe("pool stats", () => {
   });
 
   it("shows n/a for share price in an empty pool", async () => {
-    const getStats = vi
-      .fn()
-      .mockResolvedValue(
-        makeStats({
-          totalDeposits: 0n,
-          totalFunded: 0n,
-          availableLiquidity: 0n,
-          utilizationRateBps: 0,
-          activeInvoiceCount: 0,
-          totalShares: 0n,
-        }),
-      );
+    const getStats = vi.fn().mockResolvedValue(
+      makeStats({
+        totalDeposits: 0n,
+        totalFunded: 0n,
+        availableLiquidity: 0n,
+        utilizationRateBps: 0,
+        activeInvoiceCount: 0,
+        totalShares: 0n,
+      }),
+    );
     await poolStatsCommand(
       { publicKey: KEY, poolContractId: POOL, network: "testnet" },
       { createClient: () => ({ getStats }) },
