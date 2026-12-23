@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"trusttrove/indexer/api"
@@ -55,10 +56,12 @@ type GetLatestLedgerResult struct {
 }
 
 // LedgerHeader is the subset of a getLedgers result entry the listener needs
-// to compare a ledger against a previously observed one.
+// to compare a ledger against a previously observed one and to resolve an
+// event ledger's close time.
 type LedgerHeader struct {
-	Hash     string `json:"hash"`
-	Sequence int32  `json:"sequence"`
+	Hash            string `json:"hash"`
+	Sequence        int32  `json:"sequence"`
+	LedgerCloseTime string `json:"ledgerCloseTime"`
 }
 
 // GetLedgersParams mirrors the getLedgers request: it starts at startLedger
@@ -132,13 +135,13 @@ type WebhookDispatcher interface {
 //     >= the reported sequence, replay them from the authoritative chain, then
 //     restart the listener.
 //
-// Assumptions and limits: hashes live in memory only (no schema change), so a
-// reorg that happened while the process was down cannot be detected at startup
-// — that would require persisting per-ledger hashes; the same applies to the
-// short interval between fetching events and recording the boundary hash,
-// which is exactly the gap the confirmation depth makes negligible. If the RPC
-// has pruned the ledger being verified, verification degrades to a logged
-// warning instead of a halt.
+// The newest finalized ledger and its hash are persisted in
+// indexer_checkpoint, so Start loads and verifies them before resuming and a
+// reorg that happened while the process was down is still caught. Only the
+// latest boundary is stored, not every ledger, and the short interval between
+// fetching events and recording the boundary hash remains a gap that the
+// confirmation depth makes negligible. If the RPC has pruned the ledger being
+// verified, verification degrades to a logged warning instead of a halt.
 //
 // EventListener runs Start on a single goroutine, so the verification state
 // below needs no locking.
@@ -160,6 +163,8 @@ type EventListener struct {
 	getCheckpointFn            func(context.Context) (int32, error)
 	getLatestProcessedLedgerFn func(context.Context) (int32, error)
 	upsertCheckpointFn         func(context.Context, int32) error
+	getFinalizedLedgerFn       func(context.Context) (int32, string, error)
+	saveFinalizedLedgerFn      func(context.Context, int32, string) error
 	recordLedgerRangeFn        func(ctx context.Context, start, end int32) error
 	areEventsProcessedFn       func(context.Context, []string) (map[string]bool, error)
 	getLedgerHashFn            func(context.Context, int32) (string, error)
@@ -181,7 +186,8 @@ type EventListener struct {
 
 	// finalizedLedger is the newest ledger the checkpoint has advanced past
 	// (i.e. treated as final), and finalizedHash the header hash it had when
-	// first observed. Both are verified against the RPC before the next
+	// first observed. Both are persisted next to the checkpoint and verified
+	// against the RPC before the first poll after startup and before the next
 	// checkpoint write; zero finalizedLedger means nothing recorded yet.
 	finalizedLedger int32
 	finalizedHash   string
@@ -203,6 +209,8 @@ func NewEventListener(cfg *config.Config, health *api.ListenerHealth, dispatcher
 		getCheckpointFn:            db.GetCheckpoint,
 		getLatestProcessedLedgerFn: db.GetLatestProcessedLedger,
 		upsertCheckpointFn:         db.UpsertCheckpoint,
+		getFinalizedLedgerFn:       db.GetFinalizedLedger,
+		saveFinalizedLedgerFn:      db.UpsertFinalizedLedger,
 		recordLedgerRangeFn:        db.RecordLedgerRange,
 		areEventsProcessedFn:       db.AreEventsProcessed,
 	}
@@ -239,6 +247,54 @@ func (l *EventListener) getLedgerHash(ctx context.Context, sequence int32) (stri
 	return "", fmt.Errorf("ledger %d missing from getLedgers response", sequence)
 }
 
+// getLedgerCloseTime reads a single ledger's close time (Unix seconds) through
+// Soroban RPC. It is the fallback for events whose ledgerClosedAt cannot be
+// parsed (issue #1446).
+func (l *EventListener) getLedgerCloseTime(ctx context.Context, sequence int32) (int64, error) {
+	if sequence <= 0 {
+		return 0, fmt.Errorf("invalid ledger sequence %d", sequence)
+	}
+	params := GetLedgersParams{
+		StartLedger: sequence,
+		Pagination:  &PaginationParams{Limit: 1},
+	}
+	var res GetLedgersResult
+	if err := soroban.CallSorobanRPC(ctx, l.cfg.SorobanRPCURL, "getLedgers", params, &res); err != nil {
+		return 0, fmt.Errorf("call getLedgers (sequence=%d): %w", sequence, err)
+	}
+	for _, header := range res.Ledgers {
+		if header.Sequence == sequence {
+			if header.LedgerCloseTime == "" {
+				return 0, fmt.Errorf("getLedgers returned an empty close time for ledger %d", sequence)
+			}
+			closeTime, err := strconv.ParseInt(header.LedgerCloseTime, 10, 64)
+			if err != nil || closeTime <= 0 {
+				return 0, fmt.Errorf("getLedgers returned invalid close time %q for ledger %d", header.LedgerCloseTime, sequence)
+			}
+			return closeTime, nil
+		}
+	}
+	return 0, fmt.Errorf("ledger %d missing from getLedgers response", sequence)
+}
+
+// restoreFinalizedLedger loads the finalized ledger and hash persisted next to
+// the checkpoint and verifies them against the chain before a poll resumes.
+// This catches a reorg that happened while the listener was down (issue #1447).
+func (l *EventListener) restoreFinalizedLedger(ctx context.Context) error {
+	if l.getFinalizedLedgerFn != nil {
+		ledger, hash, err := l.getFinalizedLedgerFn(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to get finalized ledger hash: %w", err)
+		}
+		if ledger > 0 && hash != "" {
+			l.finalizedLedger = ledger
+			l.finalizedHash = hash
+			slog.Info("Loaded persisted finalized ledger hash", "ledger", ledger)
+		}
+	}
+	return l.verifyFinalizedLedger(ctx)
+}
+
 // verifyFinalizedLedger re-reads the hash of the last ledger the checkpoint
 // advanced past. A mismatch means that ledger was reorganized out of the chain
 // after we indexed it, so a reorg error is returned: Start propagates it and
@@ -264,8 +320,10 @@ func (l *EventListener) verifyFinalizedLedger(ctx context.Context) error {
 
 // recordFinalizedLedger stores the header hash of the newest ledger the
 // checkpoint has advanced past, so the next poll can detect a reorg of it.
-// Failures are logged and leave the previous record in place (still valid to
-// verify) rather than aborting the poll.
+// The record is persisted next to the checkpoint so a restart can verify it
+// before resuming (issue #1447). Hash read failures are logged and leave the
+// previous record in place (still valid to verify) rather than aborting the
+// poll; a persistence failure is logged without dropping the in-memory record.
 func (l *EventListener) recordFinalizedLedger(ctx context.Context, sequence int32) {
 	if sequence <= l.finalizedLedger || sequence <= 0 {
 		return
@@ -278,6 +336,12 @@ func (l *EventListener) recordFinalizedLedger(ctx context.Context, sequence int3
 	}
 	l.finalizedLedger = sequence
 	l.finalizedHash = hash
+	if l.saveFinalizedLedgerFn != nil {
+		if err := l.saveFinalizedLedgerFn(ctx, sequence, hash); err != nil {
+			slog.Error("Failed to persist finalized ledger hash",
+				"ledger", sequence, "error", err)
+		}
+	}
 }
 
 // newReorgError builds the halt-and-replay error for a detected ledger hash
@@ -310,6 +374,17 @@ func (l *EventListener) Start(ctx context.Context) error {
 	}
 	if _, err := keypair.ParseFull(l.cfg.ServerSeed); err != nil {
 		return fmt.Errorf("invalid ServerSeed configuration: %w", err)
+	}
+
+	// 0. Verify the persisted finalized ledger before resuming. A hash that
+	// changed while the listener was down means the chain was reorganized
+	// after we indexed that ledger, so halt with the same recovery error
+	// instead of checkpointing on top of a rewritten chain (issue #1447).
+	if err := l.restoreFinalizedLedger(ctx); err != nil {
+		if l.health != nil {
+			l.health.MarkStopped()
+		}
+		return err
 	}
 
 	// 1. Determine start ledger sequence

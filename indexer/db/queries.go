@@ -827,6 +827,38 @@ func UpsertCheckpoint(ctx context.Context, ledger int32) error {
 	return nil
 }
 
+// GetFinalizedLedger returns the finalized ledger and header hash persisted
+// next to the checkpoint, or zero values when none has been recorded yet.
+func GetFinalizedLedger(ctx context.Context) (int32, string, error) {
+	query := `SELECT COALESCE(finalized_ledger, 0), COALESCE(finalized_hash, '')
+	          FROM indexer_checkpoint WHERE key = 'latest_processed_ledger'`
+	var ledger int32
+	var hash string
+	err := Pool.QueryRow(ctx, query).Scan(&ledger, &hash)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, "", nil
+		}
+		return 0, "", fmt.Errorf("queries: get finalized ledger: %w", err)
+	}
+	return ledger, hash, nil
+}
+
+// UpsertFinalizedLedger stores the finalized ledger and header hash next to the
+// checkpoint so a reorg during downtime is detected on the next startup.
+func UpsertFinalizedLedger(ctx context.Context, ledger int32, hash string) error {
+	query := `INSERT INTO indexer_checkpoint (key, value, finalized_ledger, finalized_hash)
+	          VALUES ('latest_processed_ledger', 0, $1, $2)
+	          ON CONFLICT (key) DO UPDATE SET
+	              finalized_ledger = EXCLUDED.finalized_ledger,
+	              finalized_hash = EXCLUDED.finalized_hash`
+	_, err := Pool.Exec(ctx, query, ledger, hash)
+	if err != nil {
+		return fmt.Errorf("queries: upsert finalized ledger: %w", err)
+	}
+	return nil
+}
+
 type DbPoolDailySnapshot struct {
 	SnapshotDate          string `json:"snapshot_date"`
 	Asset                 string `json:"asset"`
