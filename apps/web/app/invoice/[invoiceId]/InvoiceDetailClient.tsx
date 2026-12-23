@@ -14,6 +14,7 @@ import { useInvoiceDetailActions } from "@/hooks/useInvoiceDetailActions";
 import { useWalletStore } from "@/store/wallet";
 import { InvoiceStatus } from "@/components/invoice/InvoiceStatus";
 import { InvoiceStatusTimeline } from "@/components/invoice/InvoiceStatusTimeline";
+import { SettlementComparison } from "@/components/invoice/SettlementComparison";
 import { Button } from "@/components/ui/button";
 import { TransactionPending } from "@/components/shared/TransactionPending";
 import {
@@ -322,6 +323,8 @@ export default function InvoiceDetailClient({
             </span>
           </div>
         </div>
+
+        <SettlementComparison invoice={invoice} />
 
         <div className="bg-card border border-border rounded-lg p-5 space-y-4">
           <h2 className="text-xs font-bold font-mono text-foreground uppercase tracking-wider flex items-center gap-1.5">

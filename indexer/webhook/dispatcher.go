@@ -88,7 +88,7 @@ func (d *Dispatcher) EnqueueDeliveries(ctx context.Context, q db.Querier, eventT
 	}
 
 	for _, sub := range subs {
-		if err := db.CreateWebhookDelivery(ctx, q, sub.ID, string(envelope.EventType), envelope.EventID, envelopeBytes); err != nil {
+		if err := db.CreateWebhookDeliveryVersioned(ctx, q, sub.ID, string(envelope.EventType), envelope.EventID, envelopeBytes, envelope.SchemaVersion); err != nil {
 			return fmt.Errorf("webhook: create delivery for subscription %s: %w", sub.ID, err)
 		}
 	}
