@@ -425,9 +425,6 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.With(metricsTokenMiddleware(h.cfg.MetricsToken)).Get("/metrics", metrics)
 	}
 
-	// Operator diagnostics endpoint
-	r.Get("/diagnostics", h.HandleDiagnostics)
-
 	// Health check
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -445,6 +442,9 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	// Readiness (503 while the indexer is sustainedly behind the chain). Kept
 	// separate from /health so liveness never depends on lag (issue #1261).
 	r.Get("/ready", h.HandleReady)
+
+	// Operator-only component diagnostics (bearer OPERATOR_TOKEN, issue #1260).
+	r.With(RateLimitMiddleware(rl)).Get("/diagnostics", h.HandleDiagnostics)
 
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {

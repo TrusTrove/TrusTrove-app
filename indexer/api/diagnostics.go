@@ -2,91 +2,146 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strings"
 	"time"
 
 	"trusttrove/indexer/db"
-
-	"github.com/golang-jwt/jwt/v5"
+	"trusttrove/indexer/retention"
 )
 
-type ComponentStatus string
-
+// Component status values reported by GET /diagnostics.
 const (
-	StatusHealthy   ComponentStatus = "HEALTHY"
-	StatusDegraded  ComponentStatus = "DEGRADED"
-	StatusUnhealthy ComponentStatus = "UNHEALTHY"
+	diagOK       = "ok"
+	diagDown     = "down"
+	diagUnknown  = "unknown"
+	diagDegraded = "degraded"
 )
 
-type DiagnosticsResponse struct {
-	Database     ComponentStatus `json:"database"`
-	RPC          ComponentStatus `json:"rpc"`
-	Listener     ComponentStatus `json:"listener"`
-	LastLedger   uint64          `json:"last_ledger"`
-	QueueAge     int64           `json:"queue_age_seconds"`
+var diagnosticsComponents = []string{"database", "rpc", "listener"}
+
+// Package-level hooks so handler tests run without a database.
+var (
+	diagGetWatermarkFn = db.GetIndexerWatermark
+	diagQueueAgeFn     = db.GetOldestPendingWebhookDeliveryAgeSeconds
+)
+
+// operatorAuthorized reports whether the request carries the configured
+// operator bearer token. An unset OPERATOR_TOKEN disables the endpoint: no
+// request can be authorized.
+func operatorAuthorized(r *http.Request, token string) bool {
+	if token == "" {
+		return false
+	}
+	got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
 
-func (h *APIHandler) HandleDiagnostics(w http.ResponseWriter, r *http.Request) {
-	authHeader := r.Header.Get("Authorization")
-	isOperator := false
+type retentionDiagnostics struct {
+	Enabled       bool    `json:"enabled"`
+	RetentionDays int     `json:"retention_days"`
+	LastRunAt     *string `json:"last_run_at"`
+	LastDeleted   *int64  `json:"last_deleted"`
+	LastError     *string `json:"last_error"`
+}
 
-	if authHeader != "" {
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
-			tokenStr := strings.TrimSpace(parts[1])
-			token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-				return []byte(h.cfg.JWTSecret), nil
-			})
-			if err == nil && token != nil && token.Valid {
-				if claims, ok := token.Claims.(jwt.MapClaims); ok {
-					if role, _ := claims["role"].(string); role == "operator" {
-						isOperator = true
-					}
+// HandleDiagnostics serves GET /diagnostics (operator-only): per-component
+// status, last processed ledger, queue age and webhook retention state. The
+// optional `component` query parameter (comma-separated or repeated) limits
+// which component statuses are returned. Responses never include secrets,
+// URLs, or raw error text.
+func (h *APIHandler) HandleDiagnostics(w http.ResponseWriter, r *http.Request) {
+	if !operatorAuthorized(r, h.cfg.OperatorToken) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="diagnostics"`)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "operator authorization required"})
+		return
+	}
+
+	selected := map[string]bool{}
+	for _, raw := range r.URL.Query()["component"] {
+		for _, c := range strings.Split(raw, ",") {
+			c = strings.ToLower(strings.TrimSpace(c))
+			if c == "" {
+				continue
+			}
+			valid := false
+			for _, known := range diagnosticsComponents {
+				if c == known {
+					valid = true
 				}
 			}
+			if !valid {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown component; use database, rpc or listener"})
+				return
+			}
+			selected[c] = true
 		}
 	}
+	want := func(c string) bool { return len(selected) == 0 || selected[c] }
 
-	if !isOperator {
-		operatorKey := r.Header.Get("X-Operator-Key")
-		if h.cfg.OperatorKey == "" || operatorKey != h.cfg.OperatorKey {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: operator access required"})
-			return
-		}
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 
-	var dbStatus ComponentStatus = StatusHealthy
-	var lastLedger uint64
-	var queueAge int64
+	components := map[string]string{}
+	if want("database") {
+		if err := h.dbHealthChecker(ctx); err != nil {
+			components["database"] = diagDown
+		} else {
+			components["database"] = diagOK
+		}
+	}
+	lh := h.ListenerHealth()
+	if want("listener") {
+		if lh.IsHealthy() {
+			components["listener"] = diagOK
+		} else {
+			components["listener"] = diagDown
+		}
+	}
+	if want("rpc") {
+		// The listener polls the Soroban RPC; an observed ledger lag proves a
+		// recent successful RPC round trip. Before the first observation the
+		// status is unknown rather than guessed healthy.
+		switch {
+		case !lh.LagStatus().Observed:
+			components["rpc"] = diagUnknown
+		case lh.LagStatus().Breached:
+			components["rpc"] = diagDegraded
+		default:
+			components["rpc"] = diagOK
+		}
+	}
 
-	if db.Pool != nil {
-		if err := db.Pool.Ping(ctx); err != nil {
-			dbStatus = StatusUnhealthy
-		}
-		if ledger, err := db.GetLastProcessedLedger(ctx, db.Pool); err == nil {
-			lastLedger = ledger
-		}
-		if age, err := db.GetQueueAgeSeconds(ctx, db.Pool); err == nil {
-			queueAge = age
-		}
+	resp := map[string]any{"components": components}
+
+	if wm, err := diagGetWatermarkFn(ctx); err == nil && wm != nil {
+		resp["last_processed_ledger"] = wm.ProcessedLedger
 	} else {
-		dbStatus = StatusUnhealthy
+		resp["last_processed_ledger"] = nil
+	}
+	if age, err := diagQueueAgeFn(ctx); err == nil {
+		resp["queue_age_seconds"] = age
+	} else {
+		resp["queue_age_seconds"] = nil
 	}
 
-	rpcStatus := StatusHealthy
-	listenerStatus := StatusHealthy
-
-	resp := DiagnosticsResponse{
-		Database:   dbStatus,
-		RPC:        rpcStatus,
-		Listener:   listenerStatus,
-		LastLedger: lastLedger,
-		QueueAge:   queueAge,
+	ret := retentionDiagnostics{Enabled: h.cfg.WebhookRetentionDays > 0, RetentionDays: h.cfg.WebhookRetentionDays}
+	if run := retention.LastRetentionRun(); run != nil && ret.Enabled {
+		at := run.At.UTC().Format(time.RFC3339)
+		ret.LastRunAt = &at
+		if run.Err != nil {
+			msg := "retention run failed; see indexer logs"
+			ret.LastError = &msg
+		} else {
+			total := run.Deleted.Total()
+			ret.LastDeleted = &total
+		}
 	}
+	resp["webhook_retention"] = ret
 
 	writeJSON(w, http.StatusOK, resp)
 }

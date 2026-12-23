@@ -70,11 +70,13 @@ type Config struct {
 	InvoiceRateLimit         int
 	InvoiceRateLimitWindow   time.Duration
 	WebhookConcurrency       int
+	OperatorToken            string
+	WebhookRetentionDays     int
+	WebhookRetentionInterval time.Duration
 	ServerSeed               string
 	ServerSeedGenerated      bool
 	SentryDSN                string
 	MetricsToken             string
-	OperatorKey              string
 }
 
 func LoadConfig() (*Config, error) {
@@ -252,6 +254,19 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
+	webhookRetentionDays := 0
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_DAYS")); v != "" {
+		if val, err := strconv.Atoi(v); err == nil && val > 0 {
+			webhookRetentionDays = val
+		}
+	}
+	webhookRetentionInterval := 24 * time.Hour
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_INTERVAL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= time.Minute {
+			webhookRetentionInterval = d
+		}
+	}
+
 	cfg := &Config{
 		StellarNetwork:           getRequired("STELLAR_NETWORK"),
 		HorizonURL:               getRequired("HORIZON_URL"),
@@ -278,11 +293,13 @@ func LoadConfig() (*Config, error) {
 		InvoiceRateLimit:         invoiceRateLimit,
 		InvoiceRateLimitWindow:   invoiceRateLimitWindow,
 		WebhookConcurrency:       webhookConcurrency,
+		OperatorToken:            strings.TrimSpace(os.Getenv("OPERATOR_TOKEN")),
+		WebhookRetentionDays:     webhookRetentionDays,
+		WebhookRetentionInterval: webhookRetentionInterval,
 		ServerSeed:               serverSeed,
 		ServerSeedGenerated:      serverSeedGenerated,
 		SentryDSN:                strings.TrimSpace(os.Getenv("SENTRY_DSN")),
 		MetricsToken:             strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
-		OperatorKey:              strings.TrimSpace(os.Getenv("OPERATOR_KEY")),
 	}
 
 	if len(invalid) > 0 {
