@@ -212,7 +212,7 @@ describe("InvoiceCard", () => {
 
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Listed" } as any}
+        invoice={{ ...eligibleInvoice, status: "Listed" } as any}
         role="lp"
       />,
     );
@@ -303,7 +303,7 @@ describe("InvoiceCard", () => {
 
 describe("InvoiceCard eligibility reasons", () => {
   const poolStats = {
-    availableLiquidity: 5_000_000_000n,
+    availableLiquidity: 50_000_000_000n,
     utilizationRateBps: 1000,
   };
   const futureDue = Math.floor(Date.now() / 1000) + 86400 * 30;
