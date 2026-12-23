@@ -1,6 +1,7 @@
 package api
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,13 +73,24 @@ func AuthMiddleware(jwtSecret string) func(http.Handler) http.Handler {
 	}
 }
 
-func CORSMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
+const defaultCORSMaxAgeSeconds = 600
+
+// corsExposedHeaders lets browser clients read the request id, watermark and
+// rate-limit headers cross-origin (#1435).
+const corsExposedHeaders = "X-Request-Id, X-Indexer-Ledger, X-Indexer-Ledger-Closed-At, Retry-After"
+
+func CORSMiddleware(allowedOrigins []string, maxAgeSeconds ...int) func(http.Handler) http.Handler {
 	originSet := make(map[string]struct{}, len(allowedOrigins))
 	for _, o := range allowedOrigins {
 		origin := strings.TrimSpace(o)
 		if origin != "" {
 			originSet[origin] = struct{}{}
 		}
+	}
+
+	maxAge := defaultCORSMaxAgeSeconds
+	if len(maxAgeSeconds) > 0 && maxAgeSeconds[0] >= 0 {
+		maxAge = maxAgeSeconds[0]
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -87,6 +100,7 @@ func CORSMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 				if _, ok := originSet[origin]; ok {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Vary", "Origin")
+					w.Header().Set("Access-Control-Expose-Headers", corsExposedHeaders)
 				} else {
 					w.WriteHeader(http.StatusForbidden)
 					return
@@ -97,6 +111,7 @@ func CORSMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
 			if r.Method == http.MethodOptions {
+				w.Header().Set("Access-Control-Max-Age", strconv.Itoa(maxAge))
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -157,21 +172,25 @@ type clientBucket struct {
 }
 
 type perClientRateLimiter struct {
-	mu      sync.RWMutex
-	buckets map[string]*clientBucket
-	rps     float64
-	burst   int
-	maxSize int
-	done    chan struct{}
+	mu       sync.RWMutex
+	buckets  map[string]*clientBucket
+	lru      *list.List
+	lruIndex map[string]*list.Element
+	rps      float64
+	burst    int
+	maxSize  int
+	done     chan struct{}
 }
 
 func newPerClientRateLimiter(rps int, burst int, maxSize int) *perClientRateLimiter {
 	rl := &perClientRateLimiter{
-		buckets: make(map[string]*clientBucket),
-		rps:     float64(rps),
-		burst:   burst,
-		maxSize: maxSize,
-		done:    make(chan struct{}),
+		buckets:  make(map[string]*clientBucket),
+		lru:      list.New(),
+		lruIndex: make(map[string]*list.Element),
+		rps:      float64(rps),
+		burst:    burst,
+		maxSize:  maxSize,
+		done:     make(chan struct{}),
 	}
 	go rl.cleanupLoop()
 	return rl
@@ -190,9 +209,12 @@ func (rl *perClientRateLimiter) allow(clientKey string) bool {
 			last:   time.Now(),
 		}
 		rl.buckets[clientKey] = bucket
+		rl.lruIndex[clientKey] = rl.lru.PushFront(clientKey)
 		if len(rl.buckets) > rl.maxSize {
 			rl.evictOldest()
 		}
+	} else if elem, tracked := rl.lruIndex[clientKey]; tracked {
+		rl.lru.MoveToFront(elem)
 	}
 	rl.mu.Unlock()
 
@@ -214,23 +236,18 @@ func (rl *perClientRateLimiter) allow(clientKey string) bool {
 	return false
 }
 
+// evictOldest drops the least-recently-used client bucket in O(1). The caller
+// holds rl.mu; the LRU list is only touched under that lock, so there is no
+// per-bucket lock to take and no race with allow()'s refill updates.
 func (rl *perClientRateLimiter) evictOldest() {
-	// rl.mu is held by the caller; bucket.mu must be taken before reading
-	// bucket.last so evictOldest never races with allow()'s refill updates.
-	var oldestKey string
-	var oldestTime time.Time
-	for key, bucket := range rl.buckets {
-		bucket.mu.Lock()
-		last := bucket.last
-		bucket.mu.Unlock()
-		if oldestKey == "" || last.Before(oldestTime) {
-			oldestKey = key
-			oldestTime = last
-		}
+	back := rl.lru.Back()
+	if back == nil {
+		return
 	}
-	if oldestKey != "" {
-		delete(rl.buckets, oldestKey)
-	}
+	key, _ := back.Value.(string)
+	rl.lru.Remove(back)
+	delete(rl.lruIndex, key)
+	delete(rl.buckets, key)
 }
 
 func (rl *perClientRateLimiter) cleanupLoop() {
@@ -252,10 +269,15 @@ func (rl *perClientRateLimiter) evictStale() {
 	defer rl.mu.Unlock()
 	for key, bucket := range rl.buckets {
 		bucket.mu.Lock()
-		if bucket.last.Before(cutoff) {
-			delete(rl.buckets, key)
-		}
+		stale := bucket.last.Before(cutoff)
 		bucket.mu.Unlock()
+		if stale {
+			delete(rl.buckets, key)
+			if elem, ok := rl.lruIndex[key]; ok {
+				rl.lru.Remove(elem)
+				delete(rl.lruIndex, key)
+			}
+		}
 	}
 }
 
@@ -410,7 +432,11 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	r.Use(indexermiddleware.PrometheusMiddleware)
 	r.Use(RecoveryMiddleware())
 	r.Use(TrustedProxyMiddleware(h.cfg.TrustedProxyCIDRs))
-	r.Use(CORSMiddleware(h.cfg.CORSAllowedOrigins))
+	corsMaxAge := h.cfg.CORSMaxAge
+	if corsMaxAge <= 0 {
+		corsMaxAge = defaultCORSMaxAgeSeconds
+	}
+	r.Use(CORSMiddleware(h.cfg.CORSAllowedOrigins, corsMaxAge))
 	r.Use(SecurityHeadersMiddleware())
 
 	// Per-client rate limiter for auth and invoice creation

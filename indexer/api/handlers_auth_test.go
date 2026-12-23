@@ -271,6 +271,163 @@ func TestHandlePostAuth_OversizedBody(t *testing.T) {
 	}
 }
 
+// decodeAuthErrorMessage extracts the client-facing error message from a
+// handler response.
+func decodeAuthErrorMessage(t *testing.T, body []byte) string {
+	t.Helper()
+	var envelope ErrorEnvelope
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("decode error response: %v; body: %s", err, string(body))
+	}
+	return envelope.Message
+}
+
+// TestHandlePostAuth_SanitizesVerificationErrors covers #1433: each failure
+// class maps to a stable client message and never exposes raw XDR or library
+// error text.
+func TestHandlePostAuth_SanitizesVerificationErrors(t *testing.T) {
+	t.Run("malformed", func(t *testing.T) {
+		h := newTestHandler(t)
+		body, _ := json.Marshal(map[string]string{"transaction": "not-valid-xdr"})
+		req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.HandlePostAuth(w, req)
+
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+		}
+		if msg := decodeAuthErrorMessage(t, w.Body.Bytes()); msg != "malformed challenge transaction" {
+			t.Errorf("message = %q, want malformed challenge transaction", msg)
+		}
+		raw := w.Body.String()
+		for _, leak := range []string{"XDR", "xdr", "failed to parse"} {
+			if strings.Contains(raw, leak) {
+				t.Errorf("response leaked raw detail %q: %s", leak, raw)
+			}
+		}
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		h := newTestHandler(t)
+		clientKP, _ := keypair.Random()
+		tx, err := txnbuild.NewTransaction(txnbuild.TransactionParams{
+			SourceAccount:        &txnbuild.SimpleAccount{AccountID: h.serverKP.Address(), Sequence: 0},
+			IncrementSequenceNum: false,
+			BaseFee:              txnbuild.MinBaseFee,
+			Preconditions: txnbuild.Preconditions{
+				TimeBounds: txnbuild.NewTimebounds(
+					time.Now().Add(-2*time.Hour).Unix(),
+					time.Now().Add(-1*time.Hour).Unix(),
+				),
+			},
+			Operations: []txnbuild.Operation{
+				&txnbuild.ManageData{
+					SourceAccount: clientKP.Address(),
+					Name:          "trusttrove auth",
+					Value:         []byte("expired-test-nonce"),
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("build expired tx: %v", err)
+		}
+		tx, err = tx.Sign(testNetworkPassphrase, h.serverKP, clientKP)
+		if err != nil {
+			t.Fatalf("sign expired tx: %v", err)
+		}
+		txXDR, _ := tx.Base64()
+		body, _ := json.Marshal(map[string]string{"transaction": txXDR})
+		req := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.HandlePostAuth(w, req)
+
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+		}
+		if msg := decodeAuthErrorMessage(t, w.Body.Bytes()); msg != "challenge has expired" {
+			t.Errorf("message = %q, want challenge has expired", msg)
+		}
+	})
+
+	t.Run("bad signature", func(t *testing.T) {
+		h := newTestHandler(t)
+		clientKP, _ := keypair.Random()
+		req := httptest.NewRequest(http.MethodGet, "/auth?address="+clientKP.Address(), nil)
+		w := httptest.NewRecorder()
+		h.HandleGetAuth(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("generate challenge status = %d", w.Code)
+		}
+		var resp map[string]string
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode challenge: %v", err)
+		}
+		// Submit the server-signed challenge without the client signature.
+		body, _ := json.Marshal(map[string]string{"transaction": resp["transaction"]})
+		postReq := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewBuffer(body))
+		postReq.Header.Set("Content-Type", "application/json")
+		postW := httptest.NewRecorder()
+		h.HandlePostAuth(postW, postReq)
+
+		if postW.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want %d", postW.Code, http.StatusUnauthorized)
+		}
+		if msg := decodeAuthErrorMessage(t, postW.Body.Bytes()); msg != "invalid challenge signature" {
+			t.Errorf("message = %q, want invalid challenge signature", msg)
+		}
+	})
+
+	t.Run("replayed", func(t *testing.T) {
+		h := newTestHandler(t)
+		clientKP, _ := keypair.Random()
+		req := httptest.NewRequest(http.MethodGet, "/auth?address="+clientKP.Address(), nil)
+		w := httptest.NewRecorder()
+		h.HandleGetAuth(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("generate challenge status = %d", w.Code)
+		}
+		var resp map[string]string
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode challenge: %v", err)
+		}
+		genericTx, err := txnbuild.TransactionFromXDR(resp["transaction"])
+		if err != nil {
+			t.Fatalf("parse challenge: %v", err)
+		}
+		tx, _ := genericTx.Transaction()
+		tx, err = tx.Sign(testNetworkPassphrase, clientKP)
+		if err != nil {
+			t.Fatalf("sign challenge: %v", err)
+		}
+		signedXDR, _ := tx.Base64()
+		body, _ := json.Marshal(map[string]string{"transaction": signedXDR})
+
+		first := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewBuffer(body))
+		first.Header.Set("Content-Type", "application/json")
+		firstW := httptest.NewRecorder()
+		h.HandlePostAuth(firstW, first)
+		if firstW.Code != http.StatusOK {
+			t.Fatalf("first redemption status = %d: %s", firstW.Code, firstW.Body.String())
+		}
+
+		second := httptest.NewRequest(http.MethodPost, "/auth", bytes.NewBuffer(body))
+		second.Header.Set("Content-Type", "application/json")
+		secondW := httptest.NewRecorder()
+		h.HandlePostAuth(secondW, second)
+		if secondW.Code != http.StatusUnauthorized {
+			t.Fatalf("replay status = %d, want %d", secondW.Code, http.StatusUnauthorized)
+		}
+		if msg := decodeAuthErrorMessage(t, secondW.Body.Bytes()); msg != "challenge has already been used" {
+			t.Errorf("message = %q, want challenge has already been used", msg)
+		}
+		if strings.Contains(secondW.Body.String(), "nonce is invalid") {
+			t.Errorf("response leaked internal nonce error: %s", secondW.Body.String())
+		}
+	})
+}
+
 // TestHandlePostAuth_RejectsUnknownFieldsAndTrailingData expects 400 when the
 // body has a misspelled field or more than one JSON value.
 func TestHandlePostAuth_RejectsUnknownFieldsAndTrailingData(t *testing.T) {
