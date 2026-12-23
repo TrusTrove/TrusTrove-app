@@ -868,6 +868,7 @@ export default function Marketplace() {
                     invoice={selectedInvoice}
                     role={connected ? role : undefined}
                     isSelected
+                    poolStats={stats}
                   />
                 </div>
               ) : (
