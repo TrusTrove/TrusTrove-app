@@ -31,6 +31,7 @@ var configEnvNames = []string{
 	"CORS_ALLOWED_ORIGINS",
 	"TRUSTED_PROXY_CIDRS",
 	"RATE_LIMIT_RPS",
+	"INVOICE_FEE_MARGIN_BPS",
 	"WEBHOOK_WORKER_CONCURRENCY",
 	"SENTRY_DSN",
 }
@@ -153,6 +154,7 @@ func TestLoadConfig(t *testing.T) {
 				env["ALLOWED_ORIGINS"] = " https://app.example,https://admin.example, "
 				env["TRUSTED_PROXY_CIDRS"] = "10.0.0.0/8, 127.0.0.1/32"
 				env["RATE_LIMIT_RPS"] = "25"
+				env["INVOICE_FEE_MARGIN_BPS"] = "2500"
 				env["WEBHOOK_WORKER_CONCURRENCY"] = "3"
 				env["SENTRY_DSN"] = " https://examplePublicKey@o0.ingest.sentry.io/0 "
 				return env
@@ -166,6 +168,9 @@ func TestLoadConfig(t *testing.T) {
 				}
 				if cfg.IndexerPollIntervalMs != 2500 || cfg.JWTExpiryHours != 12 || cfg.APIPort != "9000" || cfg.RateLimitRPS != 25 {
 					t.Errorf("parsed settings = (%d, %d, %q, %d); want (2500, 12, 9000, 25)", cfg.IndexerPollIntervalMs, cfg.JWTExpiryHours, cfg.APIPort, cfg.RateLimitRPS)
+				}
+				if cfg.InvoiceFeeMarginBps != 2500 {
+					t.Errorf("InvoiceFeeMarginBps = %d; want 2500 from INVOICE_FEE_MARGIN_BPS", cfg.InvoiceFeeMarginBps)
 				}
 				if cfg.WebhookConcurrency != 3 {
 					t.Errorf("WebhookConcurrency = %d; want 3 from WEBHOOK_WORKER_CONCURRENCY", cfg.WebhookConcurrency)
@@ -195,6 +200,9 @@ func TestLoadConfig(t *testing.T) {
 				}
 				if cfg.IndexerPollIntervalMs != 5000 || cfg.JWTExpiryHours != 24 || cfg.APIPort != "8080" || cfg.RateLimitRPS != 10 {
 					t.Errorf("defaults = (%d, %d, %q, %d); want (5000, 24, 8080, 10)", cfg.IndexerPollIntervalMs, cfg.JWTExpiryHours, cfg.APIPort, cfg.RateLimitRPS)
+				}
+				if cfg.InvoiceFeeMarginBps != 1500 {
+					t.Errorf("InvoiceFeeMarginBps = %d; want default 1500", cfg.InvoiceFeeMarginBps)
 				}
 				if cfg.WebhookConcurrency != 8 {
 					t.Errorf("WebhookConcurrency = %d; want the documented default of 8", cfg.WebhookConcurrency)
@@ -261,6 +269,9 @@ func TestLoadConfigRejectsInvalidNumericEnv(t *testing.T) {
 		{"RATE_LIMIT_RPS", "0"},
 		{"RATE_LIMIT_RPS", "-3"},
 		{"RATE_LIMIT_RPS", "100001"},
+		{"INVOICE_FEE_MARGIN_BPS", "15%"},
+		{"INVOICE_FEE_MARGIN_BPS", "-1"},
+		{"INVOICE_FEE_MARGIN_BPS", "10001"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
@@ -297,6 +308,8 @@ func TestLoadConfigAcceptsNumericEnvBounds(t *testing.T) {
 		{"JWT_EXPIRY_HOURS", "720", func(c *Config) int { return c.JWTExpiryHours }, 720},
 		{"RATE_LIMIT_RPS", "1", func(c *Config) int { return c.RateLimitRPS }, 1},
 		{"RATE_LIMIT_RPS", " 100000 ", func(c *Config) int { return c.RateLimitRPS }, 100000},
+		{"INVOICE_FEE_MARGIN_BPS", "0", func(c *Config) int { return c.InvoiceFeeMarginBps }, 0},
+		{"INVOICE_FEE_MARGIN_BPS", "10000", func(c *Config) int { return c.InvoiceFeeMarginBps }, 10000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {

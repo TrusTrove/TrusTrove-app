@@ -1,12 +1,15 @@
 # @trusttrove/sdk Quickstart
 
 A minimal, runnable example showing how to use the `@trusttrove/sdk` against
-Stellar **testnet**. It calls three read-only SDK methods and prints the
-results to the console:
+Stellar **testnet**. By default it calls three read-only SDK methods and prints
+the results to the console:
 
 1. `RegistryClient.isVerified()` — is the sample address a verified registry member?
 2. `PoolClient.getStats()` — current liquidity pool statistics.
 3. `InvoiceClient.getByStatus()` — invoices currently listed on the marketplace.
+
+Set `CREATE_INVOICE=true` (plus `FUNDING_ASSET_CONTRACT_ID`) to also call
+`InvoiceClient.create()` with the funding asset contract and an optional memo hash.
 
 The example is deliberately framework-free: it is a plain Node/TypeScript
 script. The same testnet contract addresses from
@@ -61,14 +64,36 @@ following before running:
 | `POOL_CONTRACT_ID`           | `CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS`  | Pool contract                                            |
 | `ESCROW_CONTRACT_ID`         | `CAJWGUKDTTC3SKN4RAAY72J4DVIIYSCFHX6GIMNTT22ABMISJK4GBCEH`  | Escrow contract                                          |
 | `AGENT_REGISTRY_CONTRACT_ID` | _(empty)_                                                   | Agent registry (Until deployed)                          |
-| `SIGNER_PUBLIC_KEY`          | a generated testnet keypair public key (see `src/index.ts`) | Public key used for read-call simulations                |
+| `SIGNER_PUBLIC_KEY`          | a generated testnet keypair public key (see `src/index.ts`) | Public key used for read-call simulations and invoice issuer |
 | `FRIENDBOT_URL`              | `https://friendbot.stellar.org`                             | Fundbot endpoint used to fund the default sample account |
+| `CREATE_INVOICE`             | `false`                                                     | Set to `true` to submit a `create` invoice transaction   |
+| `FUNDING_ASSET_CONTRACT_ID`  | _(empty)_                                                   | Stellar Asset Contract (`C...`) used for the invoice     |
+| `BUYER_PUBLIC_KEY`           | `SIGNER_PUBLIC_KEY`                                         | Registered buyer for the invoice                         |
+| `FACE_VALUE_STROOPS`         | `100000000` (10 USDC)                                       | Invoice face value in stroops                            |
+| `DUE_DATE`                   | 30 days from now (Unix seconds)                             | Invoice due date                                         |
+| `MEMO_HASH`                  | _(empty)_                                                   | Optional 64-character hexadecimal document hash         |
 
 Example:
 
 ```bash
 SIGNER_PUBLIC_KEY=GABCDEFGHIJKLMNOPQRSTUVWXYZ234567 pnpm --filter sdk-quickstart start
 ```
+
+Invoice creation example:
+
+```bash
+CREATE_INVOICE=true \
+FUNDING_ASSET_CONTRACT_ID=CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS \
+SIGNER_PUBLIC_KEY=G... \
+BUYER_PUBLIC_KEY=G... \
+FACE_VALUE_STROOPS=100000000 \
+MEMO_HASH=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+pnpm --filter sdk-quickstart start
+```
+
+`SIGNER_PUBLIC_KEY` must be a registered issuer, and the transaction is signed
+through Freighter, so invoice creation requires a browser wallet-enabled
+environment. The default read-only run needs neither.
 
 ## Notes
 

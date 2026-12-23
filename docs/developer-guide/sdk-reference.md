@@ -324,7 +324,9 @@ const txHash = await invoice.create(
   buyerPublicKey,
   BigInt(10_000_000_000), // 1000 USDC in stroops
   Math.floor(Date.now() / 1000) + 60 * 24 * 60 * 60, // 60 days
+  fundingAssetContractId, // C... Stellar Asset Contract (e.g. USDC SAC)
   signerPublicKey,
+  memoHashHex, // optional 64-character hex SHA-256 document hash
 );
 
 // Record an Underwrite agent's off-chain attestation (returns tx hash).
@@ -559,7 +561,15 @@ import {
 } from "@trusttrove/sdk";
 
 try {
-  const txHash = await invoice.create(...);
+  const txHash = await invoice.create(
+    issuerPublicKey,
+    buyerPublicKey,
+    faceValue,
+    dueDate,
+    fundingAssetContractId,
+    signerPublicKey,
+    memoHashHex,
+  );
   console.log("Created:", txHash);
 } catch (err) {
   if (err instanceof SimulationError) {

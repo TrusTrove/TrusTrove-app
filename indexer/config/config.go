@@ -23,12 +23,15 @@ const maxConfirmationDepth = 20
 // their defaults when mistyped (issue #939). Out-of-range values are rejected
 // by LoadConfig instead of being accepted or ignored.
 const (
-	minPollIntervalMs = 100
-	maxPollIntervalMs = 3_600_000 // 1 hour
-	minJWTExpiryHours = 1
-	maxJWTExpiryHours = 720 // 30 days
-	minRateLimitRPS   = 1
-	maxRateLimitRPS   = 100_000
+	minPollIntervalMs          = 100
+	maxPollIntervalMs          = 3_600_000 // 1 hour
+	minJWTExpiryHours          = 1
+	maxJWTExpiryHours          = 720 // 30 days
+	minRateLimitRPS            = 1
+	maxRateLimitRPS            = 100_000
+	minInvoiceFeeMarginBps     = 0
+	maxInvoiceFeeMarginBps     = 10_000
+	defaultInvoiceFeeMarginBps = 1_500
 )
 
 // parseBoundedInt parses an integer environment value and checks it against
@@ -51,6 +54,7 @@ type Config struct {
 	NetworkPassphrase        string
 	RegistryContractID       string
 	InvoiceContractID        string
+	InvoiceFeeMarginBps      int
 	PoolContractID           string
 	EscrowContractID         string
 	USDCIssuer               string
@@ -226,6 +230,7 @@ func LoadConfig() (*Config, error) {
 	}
 
 	rateLimitRPS := boundedInt("RATE_LIMIT_RPS", 10, minRateLimitRPS, maxRateLimitRPS)
+	invoiceFeeMarginBps := boundedInt("INVOICE_FEE_MARGIN_BPS", defaultInvoiceFeeMarginBps, minInvoiceFeeMarginBps, maxInvoiceFeeMarginBps)
 
 	invoiceRateLimit := 5
 	if limitStr := os.Getenv("INVOICE_RATE_LIMIT"); limitStr != "" {
@@ -258,6 +263,7 @@ func LoadConfig() (*Config, error) {
 		NetworkPassphrase:        getRequired("NETWORK_PASSPHRASE"),
 		RegistryContractID:       getRequired("REGISTRY_CONTRACT_ID"),
 		InvoiceContractID:        getRequired("INVOICE_CONTRACT_ID"),
+		InvoiceFeeMarginBps:      invoiceFeeMarginBps,
 		PoolContractID:           getRequired("POOL_CONTRACT_ID"),
 		EscrowContractID:         getRequired("ESCROW_CONTRACT_ID"),
 		USDCIssuer:               getRequired("USDC_ISSUER"),

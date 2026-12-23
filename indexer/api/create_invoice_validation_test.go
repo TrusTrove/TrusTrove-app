@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"math/big"
 	"net/http"
 	"strings"
@@ -10,12 +11,53 @@ import (
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
 // futureDueDate returns a due date comfortably inside the accepted window
 // (tomorrow), since validation rejects timestamps in the past.
 func futureDueDate() int64 {
 	return time.Now().Add(24 * time.Hour).Unix()
+}
+
+// TestCalculateCreateInvoiceFee checks margin rounding and uint32 overflow rejection.
+func TestCalculateCreateInvoiceFee(t *testing.T) {
+	cases := []struct {
+		name        string
+		baseFee     int64
+		resourceFee int64
+		marginBps   int
+		want        xdr.Uint32
+		wantErr     bool
+	}{
+		{name: "zero margin", baseFee: 100, resourceFee: 100, want: 200},
+		{name: "default margin", baseFee: 100, resourceFee: 100, marginBps: 1500, want: 230},
+		{name: "rounds up fractional stroop", baseFee: 100, resourceFee: 1, marginBps: 1500, want: 117},
+		{name: "max uint32 without margin", baseFee: int64(math.MaxUint32), want: math.MaxUint32},
+		{name: "overflows uint32", baseFee: int64(math.MaxUint32), resourceFee: 1, wantErr: true},
+		{name: "margin overflows uint32", baseFee: 1_000_000_000, resourceFee: 1_000_000_000, marginBps: 10_000, wantErr: true},
+		{name: "negative base fee", baseFee: -1, wantErr: true},
+		{name: "negative resource fee", resourceFee: -1, wantErr: true},
+		{name: "margin out of range", marginBps: 10_001, wantErr: true},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := calculateCreateInvoiceFee(tt.baseFee, tt.resourceFee, tt.marginBps)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("calculateCreateInvoiceFee() = %d, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("calculateCreateInvoiceFee() error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("calculateCreateInvoiceFee() = %d, want %d", got, tt.want)
+			}
+		})
+	}
 }
 
 // TestValidateCreateInvoiceRequest exercises the extracted request-validation

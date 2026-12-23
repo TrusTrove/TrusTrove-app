@@ -399,7 +399,16 @@ paths:
                   document_hash: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       responses:
         "201":
-          description: Invoice created
+          description: Invoice created and transaction confirmed on-chain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateInvoiceResponse"
+        "202":
+          description: >-
+            Transaction submitted but not yet confirmed after polling. Poll GET
+            /transactions/{transaction_hash} or GET /invoices/{invoice_id}
+            until the invoice is indexed.
           content:
             application/json:
               schema:
@@ -408,6 +417,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/EnvelopeUnprocessableEntity"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -1309,6 +1320,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    EnvelopeUnprocessableEntity:
+      description: >-
+        Transaction was accepted by the network but failed on-chain
+        (problem-details envelope; code INVOICE_CREATE_FAILED)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     BadRequest:
       description: Bad request
       content:
@@ -1343,8 +1362,8 @@ components:
     ErrorEnvelope:
       description: >-
         Versioned problem-details error body. Used by the endpoints that have
-        been migrated (currently GET/POST /auth); other endpoints still return
-        plain-text errors.
+        been migrated (GET/POST /auth and the invoice create on-chain failure
+        path); other endpoints still return plain-text errors.
       type: object
       properties:
         version:
@@ -1653,7 +1672,7 @@ components:
           description: Base64-encoded transaction hash.
         status:
           type: string
-          description: Transaction status (e.g. SUCCESS).
+          description: Transaction status. SUCCESS on 201; PENDING on 202.
       required: [invoice_id, transaction_hash, status]
 
     Invoice:

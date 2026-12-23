@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { Address, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Address, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { InvoiceClient } from "./invoice.js";
 
 vi.mock("../base.js", () => {
@@ -135,24 +135,111 @@ describe("InvoiceClient", () => {
   });
 
   describe("create", () => {
+    const issuer = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+    const buyer = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+    const fundingAsset =
+      "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+    const signer = "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB";
+
     it("calls writeContract with correct arguments", async () => {
       vi.mocked(client["writeContract"]).mockResolvedValue("mock-hash");
 
       const result = await client.create(
-        "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB",
-        "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB",
+        issuer,
+        buyer,
         1000n,
         1234567890,
-        "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB",
+        fundingAsset,
+        signer,
       );
 
       expect(result).toBe("mock-hash");
       expect(client["writeContract"]).toHaveBeenCalledWith(
         "create",
         expect.any(Array),
-        "GACR43ILX6H4PGAOO5QKSZLU4ZJMGT3E66EAUDPLM5J6YTP4Y3PSHWGB",
+        signer,
       );
     });
+
+    it("encodes funding asset and omitted memo as the contract's final two args", async () => {
+      vi.mocked(client["writeContract"]).mockResolvedValue("mock-hash");
+
+      await client.create(
+        issuer,
+        buyer,
+        1000n,
+        1234567890,
+        fundingAsset,
+        signer,
+      );
+
+      const args = vi.mocked(client["writeContract"]).mock
+        .calls[0][1] as xdr.ScVal[];
+      expect(args).toEqual([
+        new Address(issuer).toScVal(),
+        new Address(buyer).toScVal(),
+        nativeToScVal(1000n, { type: "u128" }),
+        nativeToScVal(1234567890n, { type: "u64" }),
+        new Address(fundingAsset).toScVal(),
+        xdr.ScVal.scvVoid(),
+      ]);
+      expect(args).toHaveLength(6);
+      expect(args[5].switch()).toBe(xdr.ScValType.scvVoid());
+    });
+
+    it("encodes an optional 32-byte memo hash as bytes", async () => {
+      vi.mocked(client["writeContract"]).mockResolvedValue("mock-hash");
+      const memoHash = "ab".repeat(32);
+
+      await client.create(
+        issuer,
+        buyer,
+        1000n,
+        1234567890,
+        fundingAsset,
+        signer,
+        memoHash,
+      );
+
+      const args = vi.mocked(client["writeContract"]).mock
+        .calls[0][1] as xdr.ScVal[];
+      expect(args).toHaveLength(6);
+      expect(args[5]).toEqual(
+        xdr.ScVal.scvBytes(Buffer.from(memoHash, "hex")),
+      );
+    });
+
+    it("rejects a non-contract funding asset without submitting", async () => {
+      await expect(
+        client.create(
+          issuer,
+          buyer,
+          1000n,
+          1234567890,
+          signer,
+          signer,
+        ),
+      ).rejects.toThrow("fundingAsset must be a valid Stellar contract address");
+      expect(client["writeContract"]).not.toHaveBeenCalled();
+    });
+
+    it.each(["", "ab".repeat(31), "zz".repeat(32)])(
+      "rejects invalid memo hash %j without submitting",
+      async (memoHash) => {
+        await expect(
+          client.create(
+            issuer,
+            buyer,
+            1000n,
+            1234567890,
+            fundingAsset,
+            signer,
+            memoHash,
+          ),
+        ).rejects.toThrow("memoHash must be 64 hexadecimal characters");
+        expect(client["writeContract"]).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("listForFinancing", () => {
@@ -441,7 +528,7 @@ describe("InvoiceClient contract signature consistency", () => {
     vi.mocked(client["readContract"]).mockResolvedValue([]);
 
     await client.initialize(ADMIN, REGISTRY, ADMIN);
-    await client.create(ADMIN, ADMIN, 1000n, 1_700_000_000, ADMIN);
+    await client.create(ADMIN, ADMIN, 1000n, 1_700_000_000, REGISTRY, ADMIN);
     await client.listForFinancing(INVOICE_ID_HEX, 500, ADMIN);
     await client.markShipped(INVOICE_ID_HEX, ADMIN);
     await client.confirmDelivery(INVOICE_ID_HEX, ADMIN, ADMIN);

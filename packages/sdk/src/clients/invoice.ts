@@ -5,8 +5,11 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { BaseContractClient } from "../base.js";
+import { validateContractAddress } from "../config.js";
 import { Invoice, InvoiceStatus } from "../types/index.js";
 import { parseInvoice } from "../types/schemas.js";
+
+const MEMO_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
 export class InvoiceClient extends BaseContractClient {
   /**
@@ -48,22 +51,37 @@ export class InvoiceClient extends BaseContractClient {
    * @param buyer - The Stellar address of the invoice buyer.
    * @param faceValue - The invoice face value in USDC stroops (1 USDC = 10,000,000 stroops).
    * @param dueDate - The invoice due date as a Unix timestamp in seconds.
+   * @param fundingAsset - The Stellar contract ID (`C...`) of the Stellar Asset Contract used for funding.
    * @param signerPublicKey - The Stellar public key that will sign the transaction. Must be the invoice issuer.
+   * @param memoHash - Optional 64-character hexadecimal SHA-256 document hash stored on-chain.
    * @returns The transaction hash of the on-chain submission.
-   * @throws If `issuer` or `buyer` is not registered in the registry contract, the transaction simulation fails, or on-chain submission errors.
+   * @throws If `fundingAsset` is not a valid contract address, `memoHash` is not 64 hexadecimal characters, `issuer` or `buyer` is not registered in the registry contract, the transaction simulation fails, or on-chain submission errors.
    */
   async create(
     issuer: string,
     buyer: string,
     faceValue: bigint,
     dueDate: number,
+    fundingAsset: string,
     signerPublicKey: string,
+    memoHash?: string,
   ): Promise<string> {
+    if (!validateContractAddress(fundingAsset)) {
+      throw new Error("fundingAsset must be a valid Stellar contract address");
+    }
+    if (memoHash !== undefined && !MEMO_HASH_PATTERN.test(memoHash)) {
+      throw new Error("memoHash must be 64 hexadecimal characters");
+    }
+
     const args = [
       new Address(issuer).toScVal(),
       new Address(buyer).toScVal(),
       nativeToScVal(faceValue, { type: "u128" }),
       nativeToScVal(BigInt(dueDate), { type: "u64" }),
+      new Address(fundingAsset).toScVal(),
+      memoHash === undefined
+        ? xdr.ScVal.scvVoid()
+        : xdr.ScVal.scvBytes(Buffer.from(memoHash, "hex")),
     ];
     return this.writeContract("create", args, signerPublicKey);
   }

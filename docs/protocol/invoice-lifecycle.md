@@ -16,7 +16,7 @@ ignored; events for invoices not yet indexed are retried.
 
 ### Created
 
-Triggered by: `invoice_contract.create(issuer, buyer, face_value, due_date)`  
+Triggered by: `invoice_contract.create(issuer, buyer, face_value, due_date, funding_asset, memo_hash)`
 Who calls it: SME (issuer)  
 Money movement: none
 

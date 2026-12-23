@@ -37,6 +37,17 @@ const SIGNER_PUBLIC_KEY =
 const FRIENDBOT_URL =
   process.env.FRIENDBOT_URL ?? "https://friendbot.stellar.org";
 
+// Optional invoice creation. Enabled only with CREATE_INVOICE=true because it
+// requires a registered issuer, a funded wallet, and a browser wallet signer.
+const CREATE_INVOICE = process.env.CREATE_INVOICE === "true";
+const FUNDING_ASSET_CONTRACT_ID = process.env.FUNDING_ASSET_CONTRACT_ID ?? "";
+const BUYER_PUBLIC_KEY = process.env.BUYER_PUBLIC_KEY ?? SIGNER_PUBLIC_KEY;
+const FACE_VALUE_STROOPS = BigInt(process.env.FACE_VALUE_STROOPS ?? "100000000");
+const DUE_DATE = process.env.DUE_DATE
+  ? Number(process.env.DUE_DATE)
+  : Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
+const MEMO_HASH = process.env.MEMO_HASH || undefined;
+
 configureSDK({
   horizonUrl: HORIZON_URL,
   sorobanRpcUrl: SOROBAN_RPC_URL,
@@ -86,6 +97,28 @@ async function main(): Promise<void> {
   // List invoices currently listed on the marketplace.
   const listed = await invoice.getByStatus("Listed", SIGNER_PUBLIC_KEY);
   console.log(`Listed invoices (${listed.length}) =>`, listed);
+
+  if (CREATE_INVOICE) {
+    if (!FUNDING_ASSET_CONTRACT_ID) {
+      throw new Error(
+        "FUNDING_ASSET_CONTRACT_ID is required when CREATE_INVOICE=true",
+      );
+    }
+    const txHash = await invoice.create(
+      SIGNER_PUBLIC_KEY,
+      BUYER_PUBLIC_KEY,
+      FACE_VALUE_STROOPS,
+      DUE_DATE,
+      FUNDING_ASSET_CONTRACT_ID,
+      SIGNER_PUBLIC_KEY,
+      MEMO_HASH, // optional 64-character hex document hash
+    );
+    console.log("Created invoice transaction =>", txHash);
+  } else {
+    console.log(
+      "Set CREATE_INVOICE=true and FUNDING_ASSET_CONTRACT_ID=C... to submit an invoice.",
+    );
+  }
 }
 
 main().catch((err) => {

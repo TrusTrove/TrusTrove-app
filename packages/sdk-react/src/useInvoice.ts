@@ -154,7 +154,14 @@ export interface UseInvoiceMutationsOptions {
 export interface InvoiceMutationResult {
   /** Create a new invoice (`InvoiceClient.create`). */
   create: AsyncMutationState<
-    [issuer: string, buyer: string, faceValue: bigint, dueDate: number],
+    [
+      issuer: string,
+      buyer: string,
+      faceValue: bigint,
+      dueDate: number,
+      fundingAsset: string,
+      memoHash?: string,
+    ],
     string
   >;
   /** List an invoice for financing (`InvoiceClient.listForFinancing`). */
@@ -196,8 +203,23 @@ export function useInvoiceMutations(
   );
 
   const create = useAsyncMutation(
-    (issuer: string, buyer: string, faceValue: bigint, dueDate: number) =>
-      client.create(issuer, buyer, faceValue, dueDate, signerPublicKey),
+    (
+      issuer: string,
+      buyer: string,
+      faceValue: bigint,
+      dueDate: number,
+      fundingAsset: string,
+      memoHash?: string,
+    ) =>
+      client.create(
+        issuer,
+        buyer,
+        faceValue,
+        dueDate,
+        fundingAsset,
+        signerPublicKey,
+        memoHash,
+      ),
   );
   const listForFinancing = useAsyncMutation(
     (invoiceIdHex: string, discountBps: number) =>
