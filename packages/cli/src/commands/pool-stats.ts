@@ -28,13 +28,18 @@ const SHARE_PRICE_SCALE = 10_000_000n;
  * ratio is `totalDeposits / totalShares`. With no shares issued there is no
  * price yet, so `n/a` is shown instead of dividing by zero.
  */
-export function formatSharePrice(stats: Pick<PoolStats, "totalDeposits" | "totalShares">): string {
+export function formatSharePrice(
+  stats: Pick<PoolStats, "totalDeposits" | "totalShares">,
+): string {
   if (stats.totalShares <= 0n) {
     return "n/a";
   }
   const scaled = (stats.totalDeposits * SHARE_PRICE_SCALE) / stats.totalShares;
   const whole = scaled / SHARE_PRICE_SCALE;
-  const fraction = (scaled % SHARE_PRICE_SCALE).toString().padStart(7, "0").slice(0, 4);
+  const fraction = (scaled % SHARE_PRICE_SCALE)
+    .toString()
+    .padStart(7, "0")
+    .slice(0, 4);
   return `${whole.toString()}.${fraction}`;
 }
 
@@ -78,7 +83,9 @@ export async function poolStatsCommand(
     const assetCode = getConfig().usdc?.assetCode || "USDC";
 
     console.log(formatNetworkHeader(network));
-    const client = (deps.createClient ?? ((id) => new PoolClient(id)))(poolContractId);
+    const client = (deps.createClient ?? ((id) => new PoolClient(id)))(
+      poolContractId,
+    );
     let stats: PoolStats;
     try {
       stats = await client.getStats(publicKey);
@@ -105,7 +112,10 @@ export function registerPoolStatsCommand(program: Command): Command {
     .option("--public-key <key>", "public key for the read-only simulation")
     .option("--pool-contract-id <id>", "override the pool contract ID")
     .option("--network <network>", "Stellar network: testnet or mainnet")
-    .option("--rpc-url <url>", "custom Soroban RPC endpoint (or set TRUSTTROVE_RPC_URL)")
+    .option(
+      "--rpc-url <url>",
+      "custom Soroban RPC endpoint (or set TRUSTTROVE_RPC_URL)",
+    )
     .option("--json", "emit structured errors as JSON on stderr")
     .action(async (options: PoolStatsOptions) => {
       await poolStatsCommand(options);

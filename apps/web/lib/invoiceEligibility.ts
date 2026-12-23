@@ -1,15 +1,15 @@
 import type { Invoice } from "@/types";
 import { fundedValueStroops } from "@/lib/assets";
-import { getFundingCapacityStatus, type PoolLiquidityStats } from "@/lib/format";
+import {
+  getFundingCapacityStatus,
+  type PoolLiquidityStats,
+} from "@/lib/format";
 
 /** The two contract actions that can be blocked: `list_for_financing` and funding. */
 export type EligibilityAction = "list" | "fund";
 
 export type EligibilityCode =
-  | "attested"
-  | "risk-limit"
-  | "pool-capacity"
-  | "not-expired";
+  "attested" | "risk-limit" | "pool-capacity" | "not-expired";
 
 export interface EligibilityItem {
   code: EligibilityCode;
@@ -93,7 +93,11 @@ export function evaluateInvoiceEligibility({
       : "Verification required: no Underwrite attestation exists for this invoice yet.",
   });
 
-  if (attested && invoice.riskScoreBps != null && maxListingRiskScoreBps != null) {
+  if (
+    attested &&
+    invoice.riskScoreBps != null &&
+    maxListingRiskScoreBps != null
+  ) {
     const withinLimit = invoice.riskScoreBps <= maxListingRiskScoreBps;
     items.push({
       code: "risk-limit",

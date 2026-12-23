@@ -18,7 +18,9 @@ export function InvoiceEligibilityChecklist({
   id,
 }: InvoiceEligibilityChecklistProps) {
   const heading =
-    eligibility.action === "list" ? "Listing requirements" : "Funding requirements";
+    eligibility.action === "list"
+      ? "Listing requirements"
+      : "Funding requirements";
 
   return (
     <div

@@ -365,7 +365,9 @@ export const InvoiceCard = React.memo(function InvoiceCard({
                   setShowListForm(true);
                 }}
                 disabled={loading || !isVerified || eligibilityBlocked}
-                aria-describedby={eligibilityBlocked ? eligibilityId : undefined}
+                aria-describedby={
+                  eligibilityBlocked ? eligibilityId : undefined
+                }
                 title={eligibility?.reasons[0]?.detail}
               >
                 Configure financing terms

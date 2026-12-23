@@ -326,7 +326,9 @@ describe("InvoiceCard eligibility reasons", () => {
       "data-passed",
       "false",
     );
-    expect(screen.getByText(/no Underwrite attestation exists/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/no Underwrite attestation exists/i),
+    ).toBeInTheDocument();
   });
 
   it("disables listing for a past-due invoice and says why", () => {
@@ -357,7 +359,9 @@ describe("InvoiceCard eligibility reasons", () => {
       "data-passed",
       "false",
     );
-    expect(screen.getByText(/below the amount this invoice needs/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/below the amount this invoice needs/i),
+    ).toBeInTheDocument();
   });
 
   it("leaves an eligible invoice enabled", () => {

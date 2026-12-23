@@ -12,7 +12,10 @@ const base = {
   riskScoreBps: 1_500 as number | null,
   attestationAgentId: null as string | null,
 };
-const roomyPool = { availableLiquidity: 10_000_000_000n, utilizationRateBps: 1000 };
+const roomyPool = {
+  availableLiquidity: 10_000_000_000n,
+  utilizationRateBps: 1000,
+};
 
 describe("evaluateInvoiceEligibility", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -123,7 +126,10 @@ describe("evaluateInvoiceEligibility", () => {
       action: "list",
       nowSecs: NOW,
     });
-    expect(result.reasons.map((r) => r.code)).toEqual(["attested", "not-expired"]);
+    expect(result.reasons.map((r) => r.code)).toEqual([
+      "attested",
+      "not-expired",
+    ]);
   });
 });
 

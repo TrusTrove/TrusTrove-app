@@ -72,9 +72,18 @@ describe("pool stats", () => {
   });
 
   it("shows n/a for share price in an empty pool", async () => {
-    const getStats = vi.fn().mockResolvedValue(
-      makeStats({ totalDeposits: 0n, totalFunded: 0n, availableLiquidity: 0n, utilizationRateBps: 0, activeInvoiceCount: 0, totalShares: 0n }),
-    );
+    const getStats = vi
+      .fn()
+      .mockResolvedValue(
+        makeStats({
+          totalDeposits: 0n,
+          totalFunded: 0n,
+          availableLiquidity: 0n,
+          utilizationRateBps: 0,
+          activeInvoiceCount: 0,
+          totalShares: 0n,
+        }),
+      );
     await poolStatsCommand(
       { publicKey: KEY, poolContractId: POOL, network: "testnet" },
       { createClient: () => ({ getStats }) },
@@ -87,9 +96,14 @@ describe("pool stats", () => {
     const saved = process.env.TRUSTTROVE_PUBLIC_KEY;
     delete process.env.TRUSTTROVE_PUBLIC_KEY;
     const getStats = vi.fn();
-    await poolStatsCommand({ poolContractId: POOL }, { createClient: () => ({ getStats }) });
+    await poolStatsCommand(
+      { poolContractId: POOL },
+      { createClient: () => ({ getStats }) },
+    );
     expect(getStats).not.toHaveBeenCalled();
-    expect(errorSpy.mock.calls.map((c) => String(c[0])).join("\n")).toContain("public key");
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join("\n")).toContain(
+      "public key",
+    );
     expect(process.exitCode).toBeTruthy();
     if (saved !== undefined) process.env.TRUSTTROVE_PUBLIC_KEY = saved;
   });
@@ -100,14 +114,23 @@ describe("pool stats", () => {
       { publicKey: KEY, poolContractId: POOL, network: "testnet" },
       { createClient: () => ({ getStats }) },
     );
-    expect(errorSpy.mock.calls.map((c) => String(c[0])).join("\n")).toContain("rpc down");
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join("\n")).toContain(
+      "rpc down",
+    );
     expect(stdout()).not.toContain("Total deposits");
     expect(process.exitCode).toBeTruthy();
   });
 
   it("formats share price and utilization", () => {
-    expect(formatSharePrice({ totalDeposits: 10_000_000n, totalShares: 10_000_000n })).toBe("1.0000");
-    expect(formatSharePrice({ totalDeposits: 1n, totalShares: 0n })).toBe("n/a");
+    expect(
+      formatSharePrice({
+        totalDeposits: 10_000_000n,
+        totalShares: 10_000_000n,
+      }),
+    ).toBe("1.0000");
+    expect(formatSharePrice({ totalDeposits: 1n, totalShares: 0n })).toBe(
+      "n/a",
+    );
     expect(formatUtilization(1234)).toBe("12.34%");
   });
 
