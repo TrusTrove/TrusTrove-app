@@ -37,6 +37,7 @@
 | `JWT_SECRET`                             | Backend only       | Secret for JWT signing                                    | `your-secret-here`                                   |
 | `JWT_EXPIRY_HOURS`                       | Backend only       | JWT token expiry, 1-720 hours                             | `24`                                                 |
 | `RATE_LIMIT_RPS`                         | Backend only       | Per-client rate limit, 1-100000 req/s                     | `10`                                                 |
+| `INVOICE_FEE_MARGIN_BPS`                 | Backend only       | Fee margin in basis points, 0-10000 (0 disables)          | `1500`                                               |
 | `ALLOWED_ORIGINS`                        | Backend only       | Allowed CORS origins for the indexer API                  | `https://trustrove.vercel.app,http://localhost:3000` |
 | `TRUSTTROVE_PUBLIC_KEY`                  | CLI                | Stellar public key for CLI simulations                    | `GABC...`                                            |
 | `TRUSTTROVE_POOL_CONTRACT_ID`            | CLI                | Pool contract ID override for CLI                         | `CAKE...`                                            |
@@ -45,7 +46,7 @@
 | `SIGNER_PUBLIC_KEY`                      | Examples           | Public key for `sdk-quickstart`                           | `GD4D...`                                            |
 | `FRIENDBOT_URL`                          | Examples           | Friendbot URL for `sdk-quickstart`                        | `https://friendbot.stellar.org`                      |
 
-> **Note:** `INDEXER_POLL_INTERVAL_MS` (100-3600000), `JWT_EXPIRY_HOURS` (1-720) and `RATE_LIMIT_RPS` (1-100000) are validated at startup. A value that is not a whole number, or is outside the range, makes the indexer exit with an error naming the variable and the value; it is never silently replaced by the default. Leave the variable unset to use the default.
+> **Note:** `INDEXER_POLL_INTERVAL_MS` (100-3600000), `JWT_EXPIRY_HOURS` (1-720), `RATE_LIMIT_RPS` (1-100000) and `INVOICE_FEE_MARGIN_BPS` (0-10000) are validated at startup. A value that is not a whole number, or is outside the range, makes the indexer exit with an error naming the variable and the value; it is never silently replaced by the default. Leave the variable unset to use the default.
 
 > **Note:** `CSP_ENFORCE` is read by the web app's middleware at request time, so it takes effect on restart or redeploy without a rebuild. See [Security Headers](security-headers.md).
 

@@ -297,7 +297,13 @@ describe("useInvoice", () => {
 
       let promise: Promise<string> | undefined;
       act(() => {
-        promise = result.current.create.mutate(ISSUER, BUYER, 1000n, 1234);
+        promise = result.current.create.mutate(
+          ISSUER,
+          BUYER,
+          1000n,
+          1234,
+          CONTRACT_ID,
+        );
       });
       await waitFor(() => expect(result.current.create.isPending).toBe(true));
 
@@ -311,10 +317,43 @@ describe("useInvoice", () => {
         BUYER,
         1000n,
         1234,
+        CONTRACT_ID,
         SIGNER,
+        undefined,
       );
       await waitFor(() => expect(result.current.create.isPending).toBe(false));
       expect(result.current.create.error).toBeNull();
+    });
+
+    it("forwards the optional memo hash on create", async () => {
+      const client = new InvoiceClient(CONTRACT_ID);
+      vi.mocked(client.create).mockResolvedValue("mock-hash");
+      const memoHash = "ab".repeat(32);
+
+      const { result } = renderHook(() =>
+        useInvoiceMutations(SIGNER, makeOptions(client)),
+      );
+
+      await act(async () => {
+        await result.current.create.mutate(
+          ISSUER,
+          BUYER,
+          1000n,
+          1234,
+          CONTRACT_ID,
+          memoHash,
+        );
+      });
+
+      expect(client.create).toHaveBeenCalledWith(
+        ISSUER,
+        BUYER,
+        1000n,
+        1234,
+        CONTRACT_ID,
+        SIGNER,
+        memoHash,
+      );
     });
 
     it("exposes listForFinancing mutation", async () => {

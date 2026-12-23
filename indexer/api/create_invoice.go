@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"log/slog"
+	"math"
 	"math/big"
 	"net/http"
 	"regexp"
@@ -40,8 +41,9 @@ const maxFaceValueDigits = 40
 // 5 years covers realistic trade-finance payment terms.
 const maxDueDateHorizonSeconds int64 = 5 * 365 * 24 * 60 * 60
 
-// createInvoicePollDelay is the pause between getTransaction polls.
-const createInvoicePollDelay = 1 * time.Second
+// createInvoicePollDelay is the pause between getTransaction polls. It is a
+// variable so tests can shorten the confirmation wait.
+var createInvoicePollDelay = 1 * time.Second
 
 // createInvoiceRequest is the JSON body accepted by POST /invoices.
 type createInvoiceRequest struct {
@@ -88,6 +90,10 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 		writeHTTPError(w, r, err)
 		return
 	}
+	if status == "FAILED" {
+		writeErrorResponse(w, r, http.StatusUnprocessableEntity, "INVOICE_CREATE_FAILED", "transaction failed on-chain", nil)
+		return
+	}
 	if body.DocumentHash != "" {
 		if err := h.storeInvoiceDocumentHashFn(r.Context(), invoiceID, body.DocumentHash); err != nil {
 			internalError(w, r, "failed to store invoice document hash", err)
@@ -95,7 +101,11 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]string{
+	responseStatus := http.StatusCreated
+	if status == "PENDING" {
+		responseStatus = http.StatusAccepted
+	}
+	writeJSON(w, responseStatus, map[string]string{
 		"invoice_id":       invoiceID,
 		"transaction_hash": hash,
 		"status":           status,
@@ -201,7 +211,7 @@ func (h *APIHandler) buildCreateInvoiceTx(ctx context.Context, params *createInv
 		return "", "", err
 	}
 
-	signedTx, err = h.signCreateInvoiceTx(tx, txBase64, simResp)
+	signedTx, err = h.signCreateInvoiceTx(ctx, tx, txBase64, simResp)
 	if err != nil {
 		return "", "", err
 	}
@@ -278,7 +288,7 @@ func (h *APIHandler) simulateCreateInvoiceTx(ctx context.Context, txBase64 strin
 
 // signCreateInvoiceTx grafts the simulated Soroban transaction data and
 // resource fee onto the envelope, then signs it with the server keypair.
-func (h *APIHandler) signCreateInvoiceTx(tx *txnbuild.Transaction, txBase64 string, simResp *soroban.SimulateResponse) (string, error) {
+func (h *APIHandler) signCreateInvoiceTx(ctx context.Context, tx *txnbuild.Transaction, txBase64 string, simResp *soroban.SimulateResponse) (string, error) {
 	// Read and modify the envelope for Soroban Data and Fee
 	var env xdr.TransactionEnvelope
 	if err := xdr.SafeUnmarshalBase64(txBase64, &env); err != nil {
@@ -297,7 +307,12 @@ func (h *APIHandler) signCreateInvoiceTx(tx *txnbuild.Transaction, txBase64 stri
 	if err != nil {
 		return "", httpErrorf(http.StatusInternalServerError, "failed to parse resource fee")
 	}
-	env.V1.Tx.Fee = xdr.Uint32(tx.BaseFee() + resFee)
+	fee, err := calculateCreateInvoiceFee(tx.BaseFee(), resFee, h.cfg.InvoiceFeeMarginBps)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to calculate invoice transaction fee", "error", err)
+		return "", httpErrorf(http.StatusInternalServerError, "failed to calculate transaction fee")
+	}
+	env.V1.Tx.Fee = fee
 
 	// Marshal env back to base64
 	envBytes, err := env.MarshalBinary()
@@ -327,6 +342,29 @@ func (h *APIHandler) signCreateInvoiceTx(tx *txnbuild.Transaction, txBase64 stri
 	}
 
 	return signedBase64, nil
+}
+
+// calculateCreateInvoiceFee applies the configured fee margin to the base fee
+// plus simulated resource fee, rounding up, and rejects values that cannot fit
+// in the transaction envelope's uint32 fee field.
+func calculateCreateInvoiceFee(baseFee, resourceFee int64, marginBps int) (xdr.Uint32, error) {
+	if baseFee < 0 || resourceFee < 0 {
+		return 0, httpErrorf(http.StatusInternalServerError, "transaction fees must be non-negative")
+	}
+	if marginBps < 0 || marginBps > 10000 {
+		return 0, httpErrorf(http.StatusInternalServerError, "invoice fee margin must be between 0 and 10000 bps")
+	}
+
+	basePlusResource := new(big.Int).Add(big.NewInt(baseFee), big.NewInt(resourceFee))
+	feeWithMargin := new(big.Int).Mul(basePlusResource, big.NewInt(int64(10000+marginBps)))
+	feeWithMargin.Add(feeWithMargin, big.NewInt(9999))
+	feeWithMargin.Quo(feeWithMargin, big.NewInt(10000))
+
+	maxFee := new(big.Int).SetUint64(uint64(math.MaxUint32))
+	if feeWithMargin.Cmp(maxFee) > 0 {
+		return 0, httpErrorf(http.StatusInternalServerError, "calculated transaction fee exceeds uint32 range")
+	}
+	return xdr.Uint32(feeWithMargin.Uint64()), nil
 }
 
 // submitTransactionResponse is the subset of the sendTransaction result the
@@ -410,12 +448,15 @@ func (h *APIHandler) sendTransaction(ctx context.Context, signedTx string) (*sub
 }
 
 // awaitTransaction polls getTransaction for hash until it succeeds, fails, or
-// the attempt budget / request context runs out.
+// the polling budget or request context runs out. Exhausting the attempt budget
+// returns PENDING so the handler can answer 202 with the submitted hash; a
+// request cancellation remains an error.
 func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string, error) {
 	type getTransactionResult struct {
-		Hash   string `json:"hash"`
-		Status string `json:"status"`
-		Error  string `json:"error"`
+		Hash      string `json:"hash"`
+		Status    string `json:"status"`
+		Error     string `json:"error"`
+		ResultXdr string `json:"resultXdr"`
 	}
 
 	var txResult getTransactionResult
@@ -434,15 +475,17 @@ func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string,
 		}
 
 		if txResult.Status == "FAILED" {
-			if txResult.Error != "" {
-				return "", httpErrorf(http.StatusInternalServerError, "transaction failed on-chain: %s", txResult.Error)
-			}
-			return "", httpErrorf(http.StatusInternalServerError, "transaction failed on-chain")
+			slog.ErrorContext(ctx, "transaction failed on-chain",
+				"hash", hash,
+				"error", txResult.Error,
+				"decoded_result", describeTransactionFailure(txResult.ResultXdr),
+			)
+			return "FAILED", nil
 		}
 
 		pollAttempts++
 		if pollAttempts >= maxPollAttempts {
-			return "", httpErrorf(http.StatusGatewayTimeout, "transaction confirmation timed out after %d attempts: %s", maxPollAttempts, hash)
+			return "PENDING", nil
 		}
 
 		select {
@@ -451,4 +494,33 @@ func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string,
 		case <-time.After(createInvoicePollDelay):
 		}
 	}
+}
+
+// describeTransactionFailure extracts transaction, operation and invoke result
+// codes from resultXdr for server-side logs only; its output is never returned
+// to API clients.
+func describeTransactionFailure(resultXDR string) string {
+	if strings.TrimSpace(resultXDR) == "" {
+		return "no resultXdr returned"
+	}
+
+	var result xdr.TransactionResult
+	if err := xdr.SafeUnmarshalBase64(resultXDR, &result); err != nil {
+		return "undecodable resultXdr: " + err.Error()
+	}
+
+	details := []string{"transaction=" + result.Result.Code.String()}
+	if result.Result.Results != nil {
+		for i, op := range *result.Result.Results {
+			detail := "op[" + strconv.Itoa(i) + "]=" + op.Code.String()
+			if tr, ok := op.GetTr(); ok {
+				detail += " type=" + tr.Type.String()
+				if invoke, ok := tr.GetInvokeHostFunctionResult(); ok {
+					detail += " invoke=" + invoke.Code.String()
+				}
+			}
+			details = append(details, detail)
+		}
+	}
+	return strings.Join(details, ", ")
 }

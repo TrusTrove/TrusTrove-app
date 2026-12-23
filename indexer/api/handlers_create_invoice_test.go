@@ -232,6 +232,171 @@ func TestHandleCreateInvoice_HappyPath(t *testing.T) {
 	}
 }
 
+// TestHandleCreateInvoice_PendingReturns202 verifies that polling exhaustion
+// still returns the submitted invoice identifier and transaction hash with 202.
+func TestHandleCreateInvoice_PendingReturns202(t *testing.T) {
+	h := newTestHandler(t)
+	h.cfg.InvoiceContractID = "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS"
+	previousDelay := createInvoicePollDelay
+	createInvoicePollDelay = time.Millisecond
+	t.Cleanup(func() { createInvoicePollDelay = previousDelay })
+
+	issuer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate issuer keypair: %v", err)
+	}
+	buyer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate buyer keypair: %v", err)
+	}
+
+	var transactionCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request soroban.JsonRpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		var response string
+		switch request.Method {
+		case "getAccount":
+			response = fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"result":{"id":%q,"sequence":"100"}}`, h.serverKP.Address())
+		case "simulateTransaction":
+			response = invoiceSimulationResponse(t)
+		case "sendTransaction":
+			response = `{"jsonrpc":"2.0","id":1,"result":{"hash":"pending-hash","status":"PENDING"}}`
+		case "getTransaction":
+			transactionCalls.Add(1)
+			response = `{"jsonrpc":"2.0","id":1,"result":{"status":"NOT_FOUND","hash":"pending-hash"}}`
+		default:
+			response = `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`
+		}
+		_, _ = w.Write([]byte(response))
+	}))
+	defer server.Close()
+	h.cfg.SorobanRPCURL = server.URL
+
+	recorder := invoiceRequest(t, h, issuer.Address(), buyer.Address(), "1000", time.Now().Add(24*time.Hour).Unix())
+	if recorder.Code != http.StatusAccepted {
+		t.Fatalf("got status %d, want %d; body: %s", recorder.Code, http.StatusAccepted, recorder.Body.String())
+	}
+
+	var response map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response["status"] != "PENDING" {
+		t.Errorf("status = %q, want PENDING", response["status"])
+	}
+	if response["transaction_hash"] != "pending-hash" {
+		t.Errorf("transaction_hash = %q, want pending-hash", response["transaction_hash"])
+	}
+	if response["invoice_id"] == "" {
+		t.Error("invoice_id is empty")
+	}
+	if got := transactionCalls.Load(); got != maxPollAttempts {
+		t.Errorf("getTransaction calls = %d, want %d", got, maxPollAttempts)
+	}
+}
+
+// TestHandleCreateInvoice_FailedReturns422 verifies that a terminal on-chain
+// failure returns a stable envelope without exposing raw RPC diagnostics.
+func TestHandleCreateInvoice_FailedReturns422(t *testing.T) {
+	h := newTestHandler(t)
+	h.cfg.InvoiceContractID = "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS"
+
+	issuer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate issuer keypair: %v", err)
+	}
+	buyer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate buyer keypair: %v", err)
+	}
+
+	failedResult := xdr.TransactionResult{
+		Result: xdr.TransactionResultResult{
+			Code: xdr.TransactionResultCodeTxFailed,
+			Results: &[]xdr.OperationResult{
+				{
+					Code: xdr.OperationResultCodeOpInner,
+					Tr: &xdr.OperationResultTr{
+						Type: xdr.OperationTypeInvokeHostFunction,
+						InvokeHostFunctionResult: &xdr.InvokeHostFunctionResult{
+							Code: xdr.InvokeHostFunctionResultCodeInvokeHostFunctionTrapped,
+						},
+					},
+				},
+			},
+		},
+	}
+	resultBytes, err := failedResult.MarshalBinary()
+	if err != nil {
+		t.Fatalf("marshal failed TransactionResult: %v", err)
+	}
+	resultXDR := base64.StdEncoding.EncodeToString(resultBytes)
+
+	decoded := describeTransactionFailure(resultXDR)
+	for _, want := range []string{
+		"TransactionResultCodeTxFailed",
+		"OperationResultCodeOpInner",
+		"OperationTypeInvokeHostFunction",
+		"InvokeHostFunctionResultCodeInvokeHostFunctionTrapped",
+	} {
+		if !strings.Contains(decoded, want) {
+			t.Errorf("describeTransactionFailure() = %q, want it to contain %q", decoded, want)
+		}
+	}
+
+	const rawError = "host function trapped: raw contract diagnostic that must stay server-side"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request soroban.JsonRpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		var response string
+		switch request.Method {
+		case "getAccount":
+			response = fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"result":{"id":%q,"sequence":"100"}}`, h.serverKP.Address())
+		case "simulateTransaction":
+			response = invoiceSimulationResponse(t)
+		case "sendTransaction":
+			response = `{"jsonrpc":"2.0","id":1,"result":{"hash":"failed-hash","status":"PENDING"}}`
+		case "getTransaction":
+			response = fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"result":{"status":"FAILED","hash":"failed-hash","error":%q,"resultXdr":%q}}`, rawError, resultXDR)
+		default:
+			response = `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`
+		}
+		_, _ = w.Write([]byte(response))
+	}))
+	defer server.Close()
+	h.cfg.SorobanRPCURL = server.URL
+
+	recorder := invoiceRequest(t, h, issuer.Address(), buyer.Address(), "1000", time.Now().Add(24*time.Hour).Unix())
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("got status %d, want %d; body: %s", recorder.Code, http.StatusUnprocessableEntity, recorder.Body.String())
+	}
+
+	var response ErrorEnvelope
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode error envelope: %v", err)
+	}
+	if response.Code != "INVOICE_CREATE_FAILED" {
+		t.Errorf("error code = %q, want INVOICE_CREATE_FAILED", response.Code)
+	}
+	if response.Message != "transaction failed on-chain" {
+		t.Errorf("error message = %q, want safe transaction failure message", response.Message)
+	}
+	if strings.Contains(recorder.Body.String(), rawError) {
+		t.Errorf("response leaked raw RPC failure detail: %s", recorder.Body.String())
+	}
+}
+
 // TestHandleCreateInvoice_OversizedBody expects 413 for a body over
 // maxCreateInvoiceBodyBytes. The request carries no authenticated issuer, so
 // reaching validation would answer 401 instead; 413 proves the limit is
