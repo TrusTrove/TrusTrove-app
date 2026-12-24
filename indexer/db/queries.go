@@ -84,6 +84,15 @@ type ProtocolStats struct {
 
 type PartyHistory struct {
 	Address           string   `json:"address"`
+	Role              *string  `json:"role"`
+	Verified          bool     `json:"verified"`
+	Revoked           bool     `json:"revoked"`
+	RegisteredAt      *int64   `json:"registeredAt"`
+	VerifiedAt        *int64   `json:"verifiedAt"`
+	RevokedAt         *int64   `json:"revokedAt"`
+	ReinstatedAt      *int64   `json:"reinstatedAt"`
+	ProfileUpdatedAt  *int64   `json:"profileUpdatedAt"`
+	UpdatedAt         *int64   `json:"updatedAt"`
 	TotalInvoices     int      `json:"totalInvoices"`
 	RepaidInvoices    int      `json:"repaidInvoices"`
 	DefaultedInvoices int      `json:"defaultedInvoices"`
@@ -122,18 +131,37 @@ func GetInvoiceIDsByDocumentHash(ctx context.Context, q Querier, documentHash st
 
 func GetPartyHistory(ctx context.Context, q Querier, address string, now int64) (*PartyHistory, error) {
 	const query = `
+		WITH inv AS (
+			SELECT
+				COUNT(*) AS total_invoices,
+				COUNT(*) FILTER (WHERE status = 'Repaid') AS repaid_invoices,
+				COUNT(*) FILTER (WHERE status = 'Defaulted') AS defaulted_invoices,
+				COUNT(*) FILTER (
+					WHERE due_date < $2
+					  AND status NOT IN ('Repaid', 'Defaulted', 'Cancelled')
+				) AS late_invoices,
+				AVG(GREATEST(repaid_at - due_date, 0)::DOUBLE PRECISION / 86400.0)
+					FILTER (WHERE status = 'Repaid' AND repaid_at IS NOT NULL) AS average_days_late
+			FROM invoices
+			WHERE issuer = $1 OR buyer = $1
+		)
 		SELECT
-			COUNT(*),
-			COUNT(*) FILTER (WHERE status = 'Repaid'),
-			COUNT(*) FILTER (WHERE status = 'Defaulted'),
-			COUNT(*) FILTER (
-				WHERE due_date < $2
-				  AND status NOT IN ('Repaid', 'Defaulted', 'Cancelled')
-			),
-			AVG(GREATEST(repaid_at - due_date, 0)::DOUBLE PRECISION / 86400.0)
-				FILTER (WHERE status = 'Repaid' AND repaid_at IS NOT NULL)
-		FROM invoices
-		WHERE issuer = $1 OR buyer = $1
+			inv.total_invoices,
+			inv.repaid_invoices,
+			inv.defaulted_invoices,
+			inv.late_invoices,
+			inv.average_days_late,
+			p.role,
+			COALESCE(p.verified, FALSE),
+			COALESCE(p.revoked, FALSE),
+			p.registered_at,
+			p.verified_at,
+			p.revoked_at,
+			p.reinstated_at,
+			p.profile_updated_at,
+			p.updated_at
+		FROM inv
+		LEFT JOIN parties p ON p.address = $1
 	`
 	history := &PartyHistory{Address: address}
 	if err := q.QueryRow(ctx, query, address, now).Scan(
@@ -142,6 +170,15 @@ func GetPartyHistory(ctx context.Context, q Querier, address string, now int64) 
 		&history.DefaultedInvoices,
 		&history.LateInvoices,
 		&history.AverageDaysLate,
+		&history.Role,
+		&history.Verified,
+		&history.Revoked,
+		&history.RegisteredAt,
+		&history.VerifiedAt,
+		&history.RevokedAt,
+		&history.ReinstatedAt,
+		&history.ProfileUpdatedAt,
+		&history.UpdatedAt,
 	); err != nil {
 		return nil, fmt.Errorf("queries: get party history: %w", err)
 	}
