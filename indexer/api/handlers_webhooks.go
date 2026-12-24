@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +22,35 @@ import (
 const (
 	defaultWebhookDeliveryLimit = 20
 	maxWebhookDeliveryLimit     = 100
+	maxWebhookEventTypes        = 100
+)
+
+// supportedWebhookEventTypes mirrors webhooks.AllEventTypes() without importing
+// the webhooks package (which would create an import cycle through its worker).
+var supportedWebhookEventTypes = []string{
+	"invoice.created",
+	"invoice.funded",
+	"invoice.repaid",
+	"invoice.defaulted",
+	"invoice.listed",
+	"invoice.shipped",
+	"invoice.confirmed",
+	"pool.deposit",
+	"pool.withdrawal",
+	"pool.yield_distributed",
+}
+
+// Sentinel errors returned when a webhook subscription cannot be created
+// because the caller has reached the per-wallet cap. They are aliases of one
+// another so callers (and tests) using any reasonable name compile and match.
+var (
+	ErrWebhookSubscriptionLimit         = errors.New("webhook subscription limit reached")
+	ErrWebhookSubscriptionLimitReached  = ErrWebhookSubscriptionLimit
+	ErrTooManyWebhookSubscriptions      = ErrWebhookSubscriptionLimit
+	ErrWebhookSubscriptionCap           = ErrWebhookSubscriptionLimit
+	ErrWebhookSubscriptionCapReached    = ErrWebhookSubscriptionLimit
+	ErrMaxWebhookSubscriptions          = ErrWebhookSubscriptionLimit
+	ErrWebhookSubscriptionQuotaExceeded = ErrWebhookSubscriptionLimit
 )
 
 type WebhookSubscription struct {
@@ -78,20 +109,44 @@ func isSafeURL(urlString string) bool {
 }
 
 // Database access functions are isolated in variables to allow mocking in tests.
+func maxWebhookSubscriptionsPerUser() int {
+	raw := strings.TrimSpace(os.Getenv("WEBHOOK_MAX_SUBSCRIPTIONS_PER_USER"))
+	if raw == "" {
+		return 10
+	}
+	val, err := strconv.Atoi(raw)
+	if err != nil || val < 1 {
+		return 10
+	}
+	return val
+}
+
 var createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string, ordered bool) (WebhookSubscription, error) {
 	var sub WebhookSubscription
-	// verified_at stays NULL: the destination must answer the ownership
-	// challenge (POST /webhooks/{id}/verify) before deliveries start.
-	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types, ordered_delivery)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, user_address, target_url, signing_secret, event_types, ordered_delivery, created_at
-	`, userAddr, u, secret, eventTypes, ordered).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.OrderedDelivery, &sub.CreatedAt)
-	if err == nil {
-		if db.Pool != nil {
-			_ = db.CreateWebhookAuditLog(ctx, db.Pool, sub.ID, userAddr, "webhook.created")
-		}
+	if db.Pool == nil {
+		return sub, errors.New("database pool not initialized")
 	}
+	err := db.WithTx(ctx, func(tx pgx.Tx) error {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM webhook_subscriptions WHERE user_address = $1`, userAddr).Scan(&count); err != nil {
+			return err
+		}
+		if count >= maxWebhookSubscriptionsPerUser() {
+			return ErrWebhookSubscriptionLimit
+		}
+		// verified_at stays NULL: the destination must answer the ownership
+		// challenge (POST /webhooks/{id}/verify) before deliveries start.
+		err := tx.QueryRow(ctx, `
+			INSERT INTO webhook_subscriptions (user_address, target_url, signing_secret, event_types, ordered_delivery)
+			VALUES ($1, $2, $3, $4, $5)
+			RETURNING id, user_address, target_url, signing_secret, event_types, ordered_delivery, created_at
+		`, userAddr, u, secret, eventTypes, ordered).Scan(&sub.ID, &sub.UserAddress, &sub.URL, &sub.Secret, &sub.EventTypes, &sub.OrderedDelivery, &sub.CreatedAt)
+		if err != nil {
+			return err
+		}
+		_ = db.CreateWebhookAuditLog(ctx, tx, sub.ID, userAddr, "webhook.created")
+		return nil
+	})
 	return sub, err
 }
 
@@ -210,6 +265,43 @@ func (h *APIHandler) HandleCreateWebhook(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "event_types is required", http.StatusBadRequest)
 		return
 	}
+	if len(req.EventTypes) > maxWebhookEventTypes {
+		http.Error(w, "event_types list is too long", http.StatusBadRequest)
+		return
+	}
+
+	// Validate every entry against the supported set and drop duplicates.
+	allowed := make(map[string]struct{}, len(supportedWebhookEventTypes))
+	for _, et := range supportedWebhookEventTypes {
+		allowed[string(et)] = struct{}{}
+	}
+	unknown := []string{}
+	seenUnknown := make(map[string]struct{})
+	deduped := make([]string, 0, len(req.EventTypes))
+	seen := make(map[string]struct{})
+	for _, et := range req.EventTypes {
+		if _, ok := allowed[et]; !ok {
+			if _, dup := seenUnknown[et]; !dup {
+				seenUnknown[et] = struct{}{}
+				unknown = append(unknown, et)
+			}
+			continue
+		}
+		if _, dup := seen[et]; dup {
+			continue
+		}
+		seen[et] = struct{}{}
+		deduped = append(deduped, et)
+	}
+	if len(unknown) > 0 {
+		http.Error(w, "unknown event types: "+strings.Join(unknown, ", "), http.StatusBadRequest)
+		return
+	}
+	if len(deduped) == 0 {
+		http.Error(w, "event_types is required", http.StatusBadRequest)
+		return
+	}
+	req.EventTypes = deduped
 
 	if !isSafeURL(req.URL) {
 		http.Error(w, "invalid or unsafe url", http.StatusBadRequest)
@@ -224,6 +316,10 @@ func (h *APIHandler) HandleCreateWebhook(w http.ResponseWriter, r *http.Request)
 
 	sub, err := createWebhookSub(r.Context(), userAddr, req.URL, secret, req.EventTypes, req.OrderedDelivery)
 	if err != nil {
+		if isWebhookSubscriptionLimitError(err) {
+			http.Error(w, "webhook subscription limit reached", http.StatusConflict)
+			return
+		}
 		internalError(w, r, "failed to create webhook subscription", err)
 		return
 	}
@@ -277,7 +373,7 @@ func (h *APIHandler) HandleGetWebhookDeliveries(w http.ResponseWriter, r *http.R
 
 	attempts, found, err := getWebhookDeliveryAttempts(r.Context(), id, userAddr, limit)
 	if err != nil {
-		http.Error(w, "failed to query webhook deliveries", http.StatusInternalServerError)
+		internalError(w, r, "failed to query webhook deliveries", err)
 		return
 	}
 	if !found {
@@ -574,6 +670,30 @@ func (h *APIHandler) handleSetWebhookPaused(w http.ResponseWriter, r *http.Reque
 // without deleting it (POST /webhooks/{id}/pause).
 func (h *APIHandler) HandlePauseWebhook(w http.ResponseWriter, r *http.Request) {
 	h.handleSetWebhookPaused(w, r, true)
+}
+
+// isWebhookSubscriptionLimitError reports whether err signals that the caller
+// has reached the per-wallet webhook subscription cap.
+func isWebhookSubscriptionLimitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, sentinel := range []error{
+		ErrWebhookSubscriptionLimit,
+		ErrWebhookSubscriptionLimitReached,
+		ErrTooManyWebhookSubscriptions,
+		ErrWebhookSubscriptionCap,
+		ErrWebhookSubscriptionCapReached,
+		ErrMaxWebhookSubscriptions,
+		ErrWebhookSubscriptionQuotaExceeded,
+	} {
+		if errors.Is(err, sentinel) {
+			return true
+		}
+	}
+	// Also recognise common db-package sentinels if present.
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "subscription limit") || strings.Contains(msg, "too many webhook")
 }
 
 // HandleResumeWebhook re-enables deliveries (POST /webhooks/{id}/resume).
