@@ -89,10 +89,30 @@ func TestHandleGetPartyHistory(t *testing.T) {
 		if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		for _, field := range []string{"address", "totalInvoices", "repaidInvoices", "defaultedInvoices", "lateInvoices", "averageDaysLate"} {
+		for _, field := range []string{"address", "role", "verified", "revoked", "totalInvoices", "repaidInvoices", "defaultedInvoices", "lateInvoices", "averageDaysLate"} {
 			if _, ok := body[field]; !ok {
 				t.Errorf("missing field %s", field)
 			}
+		}
+	})
+
+	t.Run("reports revoked and verified registry flags", func(t *testing.T) {
+		role := "issuer"
+		revokedAt := int64(1700000500)
+		h := &APIHandler{getPartyHistoryFn: func(_ context.Context, address string, _ int64) (*db.PartyHistory, error) {
+			return &db.PartyHistory{Address: address, Role: &role, Verified: false, Revoked: true, RevokedAt: &revokedAt}, nil
+		}}
+		rr := httptest.NewRecorder()
+		h.HandleGetPartyHistory(rr, requestWithURLParam(http.MethodGet, "/", "address", validHistoryAddress))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+		}
+		var body db.PartyHistory
+		if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if !body.Revoked || body.Verified || body.Role == nil || *body.Role != "issuer" || body.RevokedAt == nil || *body.RevokedAt != revokedAt {
+			t.Fatalf("unexpected party history flags: %#v", body)
 		}
 	})
 

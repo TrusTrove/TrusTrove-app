@@ -377,29 +377,139 @@ func (l *EventListener) handleAttestationSubmitted(ctx context.Context, tx db.Qu
 	slog.Info("Indexed event: AttestationSubmitted", "id", invoiceID, "agentID", agentID, "riskScoreBps", riskScoreBps)
 	return nil
 }
-func (l *EventListener) handleRegistrationEvent(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64, eventName string) error {
-	// Topic format: ["issuer_registered" / "buyer_registered", account_address]
+func parseRegistryTopicAddress(event SorobanEvent, eventName string) (string, error) {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for registration event")
+		return "", fmt.Errorf("invalid topic length for %s event", eventName)
 	}
-
 	var addrVal xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &addrVal); err != nil {
-		return fmt.Errorf("parse registration address topic: %w", err)
+		return "", fmt.Errorf("parse %s address topic: %w", eventName, err)
 	}
 	address := xdrutil.ParseAddress(addrVal)
 	if address == "" {
-		return fmt.Errorf("registration event value: topic address is not a valid address")
+		return "", fmt.Errorf("%s event value: topic address is not a valid address", eventName)
+	}
+	return address, nil
+}
+
+func (l *EventListener) handleRegistrationEvent(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64, eventName string) error {
+	// Topic format: ["issuer_registered" / "buyer_registered", account_address]
+	address, err := parseRegistryTopicAddress(event, "registration")
+	if err != nil {
+		return err
+	}
+
+	role := "buyer"
+	if eventName == "issuer_registered" {
+		role = "issuer"
+	}
+	if err := db.UpsertPartyRegistration(ctx, tx, address, role, ledgerClosedAt); err != nil {
+		return err
 	}
 
 	logData := map[string]interface{}{
 		"address": address,
+		"role":    role,
 	}
 	if err := db.LogEvent(ctx, tx, event.ID, event.ContractID, event.Ledger, ledgerClosedAt, eventName, logData); err != nil {
 		return err
 	}
 
 	slog.Info("Indexed event: registration", "event", eventName, "address", address)
+	return nil
+}
+
+func parseProfileUpdatedKeys(rawValue string) ([]string, error) {
+	if rawValue == "" {
+		return nil, nil
+	}
+	var val xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(rawValue, &val); err != nil {
+		return nil, fmt.Errorf("parse profile_updated value: %w", err)
+	}
+	if val.Type == xdr.ScValTypeScvVoid {
+		return nil, nil
+	}
+	if val.Type != xdr.ScValTypeScvVec {
+		return nil, fmt.Errorf("profile_updated value: expected ScvVec or ScvVoid, got %v", val.Type)
+	}
+	if val.Vec == nil || *val.Vec == nil {
+		return []string{}, nil
+	}
+	elems := **val.Vec
+	keys := make([]string, 0, len(elems))
+	for _, elem := range elems {
+		switch elem.Type {
+		case xdr.ScValTypeScvString:
+			if elem.Str != nil {
+				keys = append(keys, string(*elem.Str))
+			}
+		case xdr.ScValTypeScvSymbol:
+			if elem.Sym != nil {
+				keys = append(keys, string(*elem.Sym))
+			}
+		default:
+			return nil, fmt.Errorf("profile_updated value: expected string element, got %v", elem.Type)
+		}
+	}
+	return keys, nil
+}
+
+func (l *EventListener) handleRegistryPartyEvent(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64, eventName string) error {
+	address, err := parseRegistryTopicAddress(event, eventName)
+	if err != nil {
+		return err
+	}
+
+	logData := map[string]interface{}{
+		"address": address,
+	}
+
+	switch eventName {
+	case "address_revoked":
+		if err := db.UpsertPartyRevoked(ctx, tx, address, ledgerClosedAt); err != nil {
+			return err
+		}
+	case "address_reinstated":
+		if err := db.UpsertPartyReinstated(ctx, tx, address, ledgerClosedAt); err != nil {
+			return err
+		}
+	case "profile_verified":
+		if event.Value == "" {
+			return fmt.Errorf("profile_verified event value is empty")
+		}
+		var val xdr.ScVal
+		if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
+			return fmt.Errorf("parse profile_verified value: %w", err)
+		}
+		if val.Type != xdr.ScValTypeScvBool || val.B == nil {
+			return fmt.Errorf("profile_verified value: expected ScvBool, got %v", val.Type)
+		}
+		verified := bool(*val.B)
+		logData["verified"] = verified
+		if err := db.UpsertPartyVerification(ctx, tx, address, verified, ledgerClosedAt); err != nil {
+			return err
+		}
+	case "profile_updated":
+		changedKeys, err := parseProfileUpdatedKeys(event.Value)
+		if err != nil {
+			return err
+		}
+		if changedKeys != nil {
+			logData["changed_keys"] = changedKeys
+		}
+		if err := db.UpsertPartyProfileUpdated(ctx, tx, address, ledgerClosedAt); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported registry party event %q", eventName)
+	}
+
+	if err := db.LogEvent(ctx, tx, event.ID, event.ContractID, event.Ledger, ledgerClosedAt, eventName, logData); err != nil {
+		return err
+	}
+
+	slog.Info("Indexed event: registry party update", "event", eventName, "address", address)
 	return nil
 }
 
@@ -621,6 +731,8 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 			// via events_log inside this transaction but have no invoice
 			// fan-out, so they short-circuit the tail below.
 			return l.handleRegistrationEvent(ctx, tx, event, ledgerClosedAt, eventName)
+		case "address_revoked", "address_reinstated", "profile_verified", "profile_updated":
+			return l.handleRegistryPartyEvent(ctx, tx, event, ledgerClosedAt, eventName)
 		case "deposit", "lp_deposited":
 			err = l.handlePoolDeposit(event, logData)
 		case "withdraw", "lp_withdrawn":
