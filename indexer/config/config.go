@@ -45,38 +45,40 @@ func parseBoundedInt(name, raw string, min, max int) (int, error) {
 }
 
 type Config struct {
-	StellarNetwork                 string
-	HorizonURL                     string
-	SorobanRPCURL                  string
-	NetworkPassphrase              string
-	RegistryContractID             string
-	InvoiceContractID              string
-	PoolContractID                 string
-	EscrowContractID               string
-	USDCIssuer                     string
-	USDCAssetCode                  string
-	DatabaseURL                    string
-	APIPort                        string
-	IndexerPollIntervalMs          int
-	IndexerConfirmationDepth       int
-	IndexerMaxLedgerLag            int
-	IndexerLagSustain              time.Duration
-	JWTSecret                      string
-	JWTSecretGenerated             bool
-	JWTExpiryHours                 int
-	CORSAllowedOrigins             []string
-	CORSMaxAge                     int
-	AuthNonceStore                 string
-	TrustedProxyCIDRs              []string
-	RateLimitRPS                   int
-	InvoiceRateLimit               int
-	InvoiceRateLimitWindow         time.Duration
-	WebhookConcurrency             int
-	WebhookMaxSubscriptionsPerUser int
-	ServerSeed                     string
-	ServerSeedGenerated            bool
-	SentryDSN                      string
-	MetricsToken                   string
+	StellarNetwork           string
+	HorizonURL               string
+	SorobanRPCURL            string
+	NetworkPassphrase        string
+	RegistryContractID       string
+	InvoiceContractID        string
+	PoolContractID           string
+	EscrowContractID         string
+	USDCIssuer               string
+	USDCAssetCode            string
+	DatabaseURL              string
+	APIPort                  string
+	IndexerPollIntervalMs    int
+	IndexerConfirmationDepth int
+	IndexerMaxLedgerLag      int
+	IndexerLagSustain        time.Duration
+	JWTSecret                string
+	JWTSecretGenerated       bool
+	JWTExpiryHours           int
+	CORSAllowedOrigins       []string
+	CORSMaxAge               int
+	AuthNonceStore           string
+	TrustedProxyCIDRs        []string
+	RateLimitRPS             int
+	InvoiceRateLimit         int
+	InvoiceRateLimitWindow   time.Duration
+	WebhookConcurrency       int
+	OperatorToken            string
+	WebhookRetentionDays     int
+	WebhookRetentionInterval time.Duration
+	ServerSeed               string
+	ServerSeedGenerated      bool
+	SentryDSN                string
+	MetricsToken             string
 }
 
 func LoadConfig() (*Config, error) {
@@ -264,48 +266,54 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	// Cap on the number of webhook subscriptions a single wallet may own.
-	// Checked transactionally at creation time (issue #1437).
-	webhookMaxSubscriptionsPerUser := 10
-	if maxSubsStr := strings.TrimSpace(os.Getenv("WEBHOOK_MAX_SUBSCRIPTIONS_PER_USER")); maxSubsStr != "" {
-		if val, err := strconv.Atoi(maxSubsStr); err == nil && val > 0 {
-			webhookMaxSubscriptionsPerUser = val
+	webhookRetentionDays := 0
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_DAYS")); v != "" {
+		if val, err := strconv.Atoi(v); err == nil && val > 0 {
+			webhookRetentionDays = val
+		}
+	}
+	webhookRetentionInterval := 24 * time.Hour
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_INTERVAL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= time.Minute {
+			webhookRetentionInterval = d
 		}
 	}
 
 	cfg := &Config{
-		StellarNetwork:                 getRequired("STELLAR_NETWORK"),
-		HorizonURL:                     getRequired("HORIZON_URL"),
-		SorobanRPCURL:                  getRequired("SOROBAN_RPC_URL"),
-		NetworkPassphrase:              getRequired("NETWORK_PASSPHRASE"),
-		RegistryContractID:             getRequired("REGISTRY_CONTRACT_ID"),
-		InvoiceContractID:              getRequired("INVOICE_CONTRACT_ID"),
-		PoolContractID:                 getRequired("POOL_CONTRACT_ID"),
-		EscrowContractID:               getRequired("ESCROW_CONTRACT_ID"),
-		USDCIssuer:                     getRequired("USDC_ISSUER"),
-		USDCAssetCode:                  getRequired("USDC_ASSET_CODE"),
-		DatabaseURL:                    getRequired("DATABASE_URL"),
-		APIPort:                        apiPort,
-		IndexerPollIntervalMs:          pollIntervalMs,
-		IndexerConfirmationDepth:       confirmationDepth,
-		IndexerMaxLedgerLag:            maxLedgerLag,
-		IndexerLagSustain:              lagSustain,
-		JWTSecret:                      jwtSecret,
-		JWTSecretGenerated:             jwtSecretGenerated,
-		JWTExpiryHours:                 jwtExpiryHours,
-		CORSAllowedOrigins:             corsOrigins,
-		CORSMaxAge:                     corsMaxAge,
-		AuthNonceStore:                 authNonceStore,
-		TrustedProxyCIDRs:              trustedProxyList,
-		RateLimitRPS:                   rateLimitRPS,
-		InvoiceRateLimit:               invoiceRateLimit,
-		InvoiceRateLimitWindow:         invoiceRateLimitWindow,
-		WebhookConcurrency:             webhookConcurrency,
-		WebhookMaxSubscriptionsPerUser: webhookMaxSubscriptionsPerUser,
-		ServerSeed:                     serverSeed,
-		ServerSeedGenerated:            serverSeedGenerated,
-		SentryDSN:                      strings.TrimSpace(os.Getenv("SENTRY_DSN")),
-		MetricsToken:                   strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
+		StellarNetwork:           getRequired("STELLAR_NETWORK"),
+		HorizonURL:               getRequired("HORIZON_URL"),
+		SorobanRPCURL:            getRequired("SOROBAN_RPC_URL"),
+		NetworkPassphrase:        getRequired("NETWORK_PASSPHRASE"),
+		RegistryContractID:       getRequired("REGISTRY_CONTRACT_ID"),
+		InvoiceContractID:        getRequired("INVOICE_CONTRACT_ID"),
+		PoolContractID:           getRequired("POOL_CONTRACT_ID"),
+		EscrowContractID:         getRequired("ESCROW_CONTRACT_ID"),
+		USDCIssuer:               getRequired("USDC_ISSUER"),
+		USDCAssetCode:            getRequired("USDC_ASSET_CODE"),
+		DatabaseURL:              getRequired("DATABASE_URL"),
+		APIPort:                  apiPort,
+		IndexerPollIntervalMs:    pollIntervalMs,
+		IndexerConfirmationDepth: confirmationDepth,
+		IndexerMaxLedgerLag:      maxLedgerLag,
+		IndexerLagSustain:        lagSustain,
+		JWTSecret:                jwtSecret,
+		JWTSecretGenerated:       jwtSecretGenerated,
+		JWTExpiryHours:           jwtExpiryHours,
+		CORSAllowedOrigins:       corsOrigins,
+		CORSMaxAge:               corsMaxAge,
+		AuthNonceStore:           authNonceStore,
+		TrustedProxyCIDRs:        trustedProxyList,
+		RateLimitRPS:             rateLimitRPS,
+		InvoiceRateLimit:         invoiceRateLimit,
+		InvoiceRateLimitWindow:   invoiceRateLimitWindow,
+		WebhookConcurrency:       webhookConcurrency,
+		OperatorToken:            strings.TrimSpace(os.Getenv("OPERATOR_TOKEN")),
+		WebhookRetentionDays:     webhookRetentionDays,
+		WebhookRetentionInterval: webhookRetentionInterval,
+		ServerSeed:               serverSeed,
+		ServerSeedGenerated:      serverSeedGenerated,
+		SentryDSN:                strings.TrimSpace(os.Getenv("SENTRY_DSN")),
+		MetricsToken:             strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
 	}
 
 	if len(invalid) > 0 {

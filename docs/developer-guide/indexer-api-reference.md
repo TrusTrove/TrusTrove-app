@@ -226,6 +226,24 @@ Requests a SEP-10 authentication challenge for a Stellar account. No JWT require
 }
 ```
 
+## GET /auth/session
+
+Returns the claims of the bearer token used for the request, so clients can
+show the signed-in address and expiry without decoding the JWT themselves.
+Requires `Authorization: Bearer <token>`; missing, malformed, tampered or
+expired tokens return `401`. The token is never echoed back.
+
+**Response:**
+
+```json
+{
+  "subject": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "issued_at": 1767225600,
+  "expiry": 1767312000,
+  "network": "Test SDF Network ; September 2015"
+}
+```
+
 ## POST /auth
 
 Exchanges a signed SEP-10 challenge transaction for a JWT. No JWT required.

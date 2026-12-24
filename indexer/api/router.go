@@ -67,7 +67,15 @@ func AuthMiddleware(jwtSecret string) func(http.Handler) http.Handler {
 				return
 			}
 
-			ctx := WithUserAddress(r.Context(), sub)
+			session := TokenSession{Subject: sub}
+			if iat, ok := claims["iat"].(float64); ok {
+				session.IssuedAt = int64(iat)
+			}
+			if exp, ok := claims["exp"].(float64); ok {
+				session.Expiry = int64(exp)
+			}
+
+			ctx := WithTokenSession(WithUserAddress(r.Context(), sub), session)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -472,6 +480,9 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	// separate from /health so liveness never depends on lag (issue #1261).
 	r.Get("/ready", h.HandleReady)
 
+	// Operator-only component diagnostics (bearer OPERATOR_TOKEN, issue #1260).
+	r.With(RateLimitMiddleware(rl)).Get("/diagnostics", h.HandleDiagnostics)
+
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {
 		r.Use(RateLimitMiddleware(rl))
@@ -518,6 +529,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		r.Use(RateLimitMiddleware(rl))
 		r.With(indexermiddleware.InvoiceRateLimitMiddleware(invoiceLimiter)).Post("/invoices", h.HandleCreateInvoice)
 		r.Get("/invoices/export", h.HandleExportInvoices)
+		r.Get("/auth/session", h.HandleGetAuthSession)
 		r.Get("/backfill/jobs/{id}", h.HandleGetBackfillJob)
 		r.Patch("/invoices/{id}/status", h.HandlePatchInvoiceStatus)
 

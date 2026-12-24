@@ -15,6 +15,18 @@ Options:
 - `--rpc-url <url>` — Soroban RPC URL (or set `TRUSTTROVE_RPC_URL`; falls back to SDK default)
 - `--network-passphrase <passphrase>` — Stellar network passphrase (or set `TRUSTTROVE_NETWORK_PASSPHRASE`; falls back to SDK default)
 
+### `trusttrove pool stats`
+
+Print pool-level risk context from the pool contract: total deposits, active funding (and the number of funded invoices), available liquidity, share price (`totalDeposits / totalShares`, `n/a` while no shares exist) and utilization. Amounts carry the configured asset code (`USDC`), and the first line names the network and RPC URL.
+
+Options:
+
+- `--public-key <key>` — Stellar public key for the read-only simulation (or set `TRUSTTROVE_PUBLIC_KEY`)
+- `--pool-contract-id <id>` — Pool contract ID (or set `TRUSTTROVE_POOL_CONTRACT_ID`, `NEXT_PUBLIC_POOL_CONTRACT_ID`, `POOL_CONTRACT_ID`)
+- `--network <network>` — `testnet` or `mainnet`
+- `--rpc-url <url>` — Soroban RPC URL (or set `TRUSTTROVE_RPC_URL`)
+- `--json` — emit structured errors as JSON on stderr
+
 ### `trusttrove list-invoices`
 
 List invoices from the invoice contract filtered by `--status <status>` or `--issuer <address>`.

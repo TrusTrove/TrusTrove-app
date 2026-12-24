@@ -72,6 +72,9 @@ type WebhookDelivery struct {
 	EndpointSecret         string          `json:"endpoint_secret"` // denormalized for worker convenience
 	EndpointPreviousSecret *string         `json:"endpoint_previous_secret,omitempty"`
 	PreviousSecretExpires  *time.Time      `json:"previous_secret_expires_at,omitempty"`
+	// EventVersion is the envelope schema version captured at enqueue time.
+	// With Payload it is immutable: retries re-send the stored bytes unchanged.
+	EventVersion string `json:"event_version"`
 }
 
 // deliveryColumns is the webhook_deliveries half of the claiming query's
@@ -81,7 +84,7 @@ const deliveryColumns = `
 			wd.id, wd.subscription_id, wd.event_type, wd.event_id, wd.payload,
 			wd.attempts, wd.max_attempts, wd.next_attempt_at, wd.locked_until,
 			wd.last_status, wd.last_response, wd.last_error, wd.status,
-			wd.created_at, wd.updated_at`
+			wd.created_at, wd.updated_at, wd.event_version`
 
 // CreateWebhookSubscription inserts a new webhook subscription.
 func CreateWebhookSubscription(ctx context.Context, sub *WebhookSubscription) error {
@@ -240,17 +243,47 @@ func DisableWebhookSubscription(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// DefaultWebhookEventVersion is stored when a caller does not supply an event
+// version and the payload carries no schema_version of its own.
+const DefaultWebhookEventVersion = "1.0"
+
+// payloadEventVersion reads the envelope's schema_version from a serialized
+// payload, falling back to DefaultWebhookEventVersion.
+func payloadEventVersion(payload []byte) string {
+	var env struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(payload, &env); err == nil && env.SchemaVersion != "" {
+		return env.SchemaVersion
+	}
+	return DefaultWebhookEventVersion
+}
+
 // CreateWebhookDelivery creates a new webhook delivery record. The q
 // parameter lets the listener enqueue delivery rows on the same transaction
 // that applies the event's state change, so an event's webhook fan-out either
-// commits with the event or not at all.
+// commits with the event or not at all. The event version is taken from the
+// payload's schema_version.
 func CreateWebhookDelivery(ctx context.Context, q Querier, subscriptionID uuid.UUID, eventType, eventID string, payload []byte) error {
+	return CreateWebhookDeliveryVersioned(ctx, q, subscriptionID, eventType, eventID, payload, payloadEventVersion(payload))
+}
+
+// CreateWebhookDeliveryVersioned persists the serialized payload and its event
+// version at enqueue time. Both are stored once and never rewritten, so every
+// retry signs and sends exactly the same bytes (only the delivery timestamp
+// header changes), even if the underlying invoice has since changed. The
+// payload column is JSONB, which normalises key order and spacing once at
+// insert; the stored bytes are stable from then on.
+func CreateWebhookDeliveryVersioned(ctx context.Context, q Querier, subscriptionID uuid.UUID, eventType, eventID string, payload []byte, eventVersion string) error {
+	if eventVersion == "" {
+		eventVersion = DefaultWebhookEventVersion
+	}
 	query := `
-		INSERT INTO webhook_deliveries (subscription_id, event_type, event_id, payload)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO webhook_deliveries (subscription_id, event_type, event_id, payload, event_version)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (subscription_id, event_id) DO NOTHING
 	`
-	_, err := q.Exec(ctx, query, subscriptionID, eventType, eventID, payload)
+	_, err := q.Exec(ctx, query, subscriptionID, eventType, eventID, payload, eventVersion)
 	if err != nil {
 		return fmt.Errorf("db: create webhook delivery: %w", err)
 	}
@@ -334,7 +367,7 @@ func scanWebhookDeliveries(rows pgx.Rows) ([]*WebhookDelivery, error) {
 			&d.ID, &d.SubscriptionID, &d.EventType, &d.EventID, &d.Payload,
 			&d.Attempts, &d.MaxAttempts, &d.NextAttemptAt, &d.LockedUntil,
 			&d.LastStatus, &d.LastResponse, &d.LastError, &d.Status,
-			&d.CreatedAt, &d.UpdatedAt, &d.EndpointURL, &d.EndpointSecret, &d.EndpointPreviousSecret, &d.PreviousSecretExpires,
+			&d.CreatedAt, &d.UpdatedAt, &d.EventVersion, &d.EndpointURL, &d.EndpointSecret, &d.EndpointPreviousSecret, &d.PreviousSecretExpires,
 		); err != nil {
 			return nil, fmt.Errorf("db: scan webhook delivery: %w", err)
 		}

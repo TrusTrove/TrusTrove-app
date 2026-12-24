@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
 import { registerCheckPoolBalanceCommand } from "./commands/check-pool-balance.js";
+import { registerPoolStatsCommand } from "./commands/pool-stats.js";
 import { registerInvoiceExportCommand } from "./commands/invoice-export.js";
 import { registerListInvoicesCommand } from "./commands/list-invoices.js";
 import { registerLpPositionCommand } from "./commands/lp-position.js";
@@ -33,6 +34,7 @@ export function createProgram(): Command {
     .version(readVersion(), "-v, --version", "output the current version");
 
   registerCheckPoolBalanceCommand(program);
+  registerPoolStatsCommand(program);
   registerListInvoicesCommand(program);
   registerLpPositionCommand(program);
   registerInvoiceExportCommand(program);

@@ -12,6 +12,7 @@ The OpenAPI 3.0 specification for the Go indexer/API lives in [`indexer.yaml`](.
 | GET    | `/metrics`                  | None | Prometheus metrics                                     |
 | GET    | `/auth`                     | None | Create SEP-10 challenge                                |
 | POST   | `/auth`                     | None | Exchange signed challenge for JWT                      |
+| GET    | `/auth/session`             | JWT  | Introspect the current token (subject, iat, expiry)    |
 | GET    | `/stats`                    | None | Protocol statistics                                    |
 | GET    | `/events`                   | None | List indexed Soroban events (optional `issuer` scope)  |
 | GET    | `/invoices`                 | None | List invoices (paginated)                              |
