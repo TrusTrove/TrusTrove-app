@@ -80,7 +80,7 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 	args = append(args, limit+1)
 	query := fmt.Sprintf(`
 		SELECT
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, status_revision, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		FROM invoices%s
@@ -99,7 +99,7 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 		var inv DbInvoice
 		if err := rows.Scan(
 			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
-			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
+			&inv.DueDate, &inv.Status, &inv.StatusRevision, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
 		); err != nil {
@@ -159,7 +159,7 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 	offsetPlaceholder := len(filterArgs) + 2
 	query := fmt.Sprintf(`
 		SELECT
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, status_revision, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		FROM invoices%s
@@ -179,7 +179,7 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 		var inv DbInvoice
 		if err := rows.Scan(
 			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
-			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
+			&inv.DueDate, &inv.Status, &inv.StatusRevision, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
 		); err != nil {
@@ -216,7 +216,7 @@ func GetInvoicesForIssuerExport(ctx context.Context, issuer, status, asset strin
 	}
 	query := fmt.Sprintf(`
 		SELECT
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, status_revision, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		FROM invoices
@@ -235,7 +235,7 @@ func GetInvoicesForIssuerExport(ctx context.Context, issuer, status, asset strin
 		var inv DbInvoice
 		if err := rows.Scan(
 			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
-			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
+			&inv.DueDate, &inv.Status, &inv.StatusRevision, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
 		); err != nil {

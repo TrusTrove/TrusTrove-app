@@ -614,6 +614,17 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 			err = l.handleInvoiceRepaid(ctx, tx, event, ledgerClosedAt)
 		case "trigger_default", "InvoiceDefaulted":
 			err = l.handleInvoiceDefaulted(ctx, tx, event)
+		case "invoice_status_changed", "InvoiceStatusChanged":
+			err = l.handleInvoiceStatusChanged(ctx, tx, event, ledgerClosedAt, eventName, logData)
+			if errors.Is(err, db.ErrInvalidInvoiceTransition) {
+				slog.Warn("Ignoring unsupported invoice_status_changed target", "eventId", event.ID, "event", eventName, "error", err)
+				return db.LogEventWithTxHash(ctx, tx, event.ID, event.TxHash, event.ContractID, event.Ledger, ledgerClosedAt, eventName, event.Value)
+			}
+			if err != nil {
+				return fmt.Errorf("handler for %s failed: %w", eventName, err)
+			}
+			handled = true
+			return nil
 		case "submit_attestation", "AttestationSubmitted":
 			err = l.handleAttestationSubmitted(ctx, tx, event, ledgerClosedAt)
 		case "issuer_registered", "buyer_registered":
@@ -745,6 +756,7 @@ func addInvoiceFields(data map[string]interface{}, invoice *db.DbInvoice) {
 	data["funded_amount"] = invoice.FundedAmount
 	data["due_date"] = invoice.DueDate
 	data["status"] = invoice.Status
+	data["status_revision"] = invoice.StatusRevision
 	data["created_at"] = invoice.CreatedAt
 	data["funded_at"] = invoice.FundedAt
 	data["shipped_at"] = invoice.ShippedAt

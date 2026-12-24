@@ -1876,6 +1876,11 @@ components:
             `invoices_status_check` constraint, so no other value is ever persisted.
             Migration 031 logs any pre-existing rows outside this set.
           enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
+        status_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic lifecycle status revision reconciled from on-chain invoice_status_changed events.
         created_at:
           type: integer
           format: int64
