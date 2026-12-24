@@ -14,6 +14,11 @@ import { useInvoiceDetailActions } from "@/hooks/useInvoiceDetailActions";
 import { useWalletStore } from "@/store/wallet";
 import { InvoiceStatus } from "@/components/invoice/InvoiceStatus";
 import { InvoiceStatusTimeline } from "@/components/invoice/InvoiceStatusTimeline";
+import { InvoiceEligibilityChecklist } from "@/components/invoice/InvoiceEligibilityChecklist";
+import {
+  evaluateInvoiceEligibility,
+  getMaxListingRiskScoreBps,
+} from "@/lib/invoiceEligibility";
 import { SettlementComparison } from "@/components/invoice/SettlementComparison";
 import { Button } from "@/components/ui/button";
 import { TransactionPending } from "@/components/shared/TransactionPending";
@@ -243,6 +248,17 @@ export default function InvoiceDetailClient({
   const canRepay =
     connected && role === "buyer" && invoice.status === "Confirmed";
   const canDefault = connected && invoice.status === "Confirmed" && isOverdue;
+  // Pool capacity is not loaded on this page, so the checklist covers the
+  // invoice-level conditions (attestation, risk limit, due date).
+  const eligibility =
+    invoice.status === "Created" || invoice.status === "Listed"
+      ? evaluateInvoiceEligibility({
+          invoice,
+          action: invoice.status === "Created" ? "list" : "fund",
+          maxListingRiskScoreBps: getMaxListingRiskScoreBps(),
+          nowSecs,
+        })
+      : null;
 
   return (
     <PageLayout>
@@ -324,6 +340,9 @@ export default function InvoiceDetailClient({
           </div>
         </div>
 
+        {eligibility && (
+          <InvoiceEligibilityChecklist eligibility={eligibility} />
+        )}
         <SettlementComparison invoice={invoice} />
 
         <div className="bg-card border border-border rounded-lg p-5 space-y-4">

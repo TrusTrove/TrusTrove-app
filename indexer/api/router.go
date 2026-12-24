@@ -480,6 +480,9 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 	// separate from /health so liveness never depends on lag (issue #1261).
 	r.Get("/ready", h.HandleReady)
 
+	// Operator-only component diagnostics (bearer OPERATOR_TOKEN, issue #1260).
+	r.With(RateLimitMiddleware(rl)).Get("/diagnostics", h.HandleDiagnostics)
+
 	// Unprotected authentication routes (rate limited)
 	r.Group(func(r chi.Router) {
 		r.Use(RateLimitMiddleware(rl))
