@@ -98,6 +98,47 @@ paths:
                     max_ledger_lag: 100
                     ledger_lag: 450
 
+  /diagnostics:
+    get:
+      tags: [Health]
+      summary: Operator component diagnostics
+      description: |
+        Operator-only. Reports per-component status (database, rpc, listener), the last processed ledger,
+        the age of the oldest due pending webhook delivery, and the webhook retention job state.
+        Requires `Authorization: Bearer <OPERATOR_TOKEN>`; when `OPERATOR_TOKEN` is not configured the
+        endpoint rejects every request. Responses never contain secrets, URLs or raw error text.
+        Use `component` to restrict which component statuses are returned.
+      security:
+        - operatorAuth: []
+      parameters:
+        - name: component
+          in: query
+          required: false
+          description: Limit components returned. Comma-separated or repeated; one of `database`, `rpc`, `listener`.
+          schema:
+            type: string
+            example: database,listener
+      responses:
+        "200":
+          description: Diagnostics snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Diagnostics"
+              examples:
+                healthy:
+                  value:
+                    components: { database: ok, rpc: ok, listener: ok }
+                    last_processed_ledger: 4242
+                    queue_age_seconds: 0
+                    webhook_retention: { enabled: true, retention_days: 30, last_run_at: "2026-01-01T00:00:00Z", last_deleted: 12, last_error: null }
+        "400":
+          description: Unknown `component` value
+        "401":
+          description: Missing or invalid operator token
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /ledger-gaps:
     get:
       tags: [Health]
@@ -179,6 +220,36 @@ paths:
           $ref: "#/components/responses/EnvelopeBadRequest"
         "401":
           $ref: "#/components/responses/EnvelopeUnauthorized"
+
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Introspect the current bearer token
+      description: >-
+        Returns the subject (Stellar address), issued-at time, expiry and
+        network of the bearer token used for the request, so clients do not have
+        to decode untrusted claims themselves. Missing, malformed, tampered and
+        expired tokens return 401. The token itself is never echoed back.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Validated token claims
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+              examples:
+                session:
+                  value:
+                    subject: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+                    issued_at: 1767225600
+                    expiry: 1767312000
+                    network: Test SDF Network ; September 2015
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /events:
     get:
@@ -1328,6 +1399,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    operatorAuth:
+      type: http
+      scheme: bearer
+      description: Static operator token configured through OPERATOR_TOKEN.
 
   headers:
     XIndexerLedger:
@@ -1492,6 +1567,34 @@ components:
         to_ledger:
           type: integer
           format: int32
+    Diagnostics:
+      type: object
+      required: [components, last_processed_ledger, queue_age_seconds, webhook_retention]
+      properties:
+        components:
+          type: object
+          description: Status per requested component.
+          properties:
+            database: { type: string, enum: [ok, down] }
+            rpc: { type: string, enum: [ok, degraded, unknown] }
+            listener: { type: string, enum: [ok, down] }
+        last_processed_ledger:
+          type: integer
+          nullable: true
+          description: Latest ledger the indexer processed; null if it could not be read.
+        queue_age_seconds:
+          type: integer
+          nullable: true
+          description: Age of the oldest due pending webhook delivery; 0 when none are waiting.
+        webhook_retention:
+          type: object
+          required: [enabled, retention_days]
+          properties:
+            enabled: { type: boolean }
+            retention_days: { type: integer, description: "Terminal delivery rows older than this are deleted; 0 when disabled." }
+            last_run_at: { type: string, format: date-time, nullable: true }
+            last_deleted: { type: integer, format: int64, nullable: true, description: Rows deleted in the last successful run. }
+            last_error: { type: string, nullable: true }
     LedgerGaps:
       type: object
       required: [gap_count, gaps]
@@ -1533,6 +1636,25 @@ components:
         expires_in:
           type: integer
       required: [token, expires_in]
+
+    AuthSessionResponse:
+      type: object
+      properties:
+        subject:
+          type: string
+          description: Stellar address the token was issued to.
+        issued_at:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token was issued; 0 if the claim is absent.
+        expiry:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token expires; 0 if the claim is absent.
+        network:
+          type: string
+          description: Network passphrase the indexer is configured for.
+      required: [subject, issued_at, expiry, network]
 
     WebhookDeliveryAttempt:
       type: object
@@ -1749,6 +1871,10 @@ components:
           format: int64
         status:
           type: string
+          description: >-
+            Lifecycle state. The indexer database enforces this exact set with the
+            `invoices_status_check` constraint, so no other value is ever persisted.
+            Migration 031 logs any pre-existing rows outside this set.
           enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
         created_at:
           type: integer

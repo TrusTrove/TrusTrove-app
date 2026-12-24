@@ -114,11 +114,16 @@ type Config struct {
 	JWTSecretGenerated       bool
 	JWTExpiryHours           int
 	CORSAllowedOrigins       []string
+	CORSMaxAge               int
+	AuthNonceStore           string
 	TrustedProxyCIDRs        []string
 	RateLimitRPS             int
 	InvoiceRateLimit         int
 	InvoiceRateLimitWindow   time.Duration
 	WebhookConcurrency       int
+	OperatorToken            string
+	WebhookRetentionDays     int
+	WebhookRetentionInterval time.Duration
 	ServerSeed               string
 	ServerSeedGenerated      bool
 	SentryDSN                string
@@ -270,6 +275,16 @@ func LoadConfig() (*Config, error) {
 		corsOrigins = []string{"http://localhost:3000"}
 	}
 
+	corsMaxAge := boundedInt("CORS_MAX_AGE", 600, 0, 86400)
+
+	authNonceStore := strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_NONCE_STORE")))
+	if authNonceStore == "" {
+		authNonceStore = "memory"
+	}
+	if authNonceStore != "memory" && authNonceStore != "postgres" {
+		invalid = append(invalid, fmt.Sprintf("AUTH_NONCE_STORE=%q is invalid (expected \"memory\" or \"postgres\")", authNonceStore))
+	}
+
 	trustedProxyCIDRs := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"))
 	if trustedProxyCIDRs == "" {
 		trustedProxyCIDRs = "127.0.0.1/32,::1/128"
@@ -309,6 +324,19 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
+	webhookRetentionDays := 0
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_DAYS")); v != "" {
+		if val, err := strconv.Atoi(v); err == nil && val > 0 {
+			webhookRetentionDays = val
+		}
+	}
+	webhookRetentionInterval := 24 * time.Hour
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_INTERVAL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= time.Minute {
+			webhookRetentionInterval = d
+		}
+	}
+
 	cfg := &Config{
 		StellarNetwork:           getRequired("STELLAR_NETWORK"),
 		HorizonURL:               getRequired("HORIZON_URL"),
@@ -330,11 +358,16 @@ func LoadConfig() (*Config, error) {
 		JWTSecretGenerated:       jwtSecretGenerated,
 		JWTExpiryHours:           jwtExpiryHours,
 		CORSAllowedOrigins:       corsOrigins,
+		CORSMaxAge:               corsMaxAge,
+		AuthNonceStore:           authNonceStore,
 		TrustedProxyCIDRs:        trustedProxyList,
 		RateLimitRPS:             rateLimitRPS,
 		InvoiceRateLimit:         invoiceRateLimit,
 		InvoiceRateLimitWindow:   invoiceRateLimitWindow,
 		WebhookConcurrency:       webhookConcurrency,
+		OperatorToken:            strings.TrimSpace(os.Getenv("OPERATOR_TOKEN")),
+		WebhookRetentionDays:     webhookRetentionDays,
+		WebhookRetentionInterval: webhookRetentionInterval,
 		ServerSeed:               serverSeed,
 		ServerSeedGenerated:      serverSeedGenerated,
 		SentryDSN:                strings.TrimSpace(os.Getenv("SENTRY_DSN")),
