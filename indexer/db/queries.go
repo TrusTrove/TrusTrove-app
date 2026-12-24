@@ -21,6 +21,7 @@ type DbInvoice struct {
 	FundedAmount       string  `json:"funded_amount"`
 	DueDate            int64   `json:"due_date"`
 	Status             string  `json:"status"`
+	StatusRevision     int64   `json:"status_revision"`
 	CreatedAt          int64   `json:"created_at"`
 	FundedAt           *int64  `json:"funded_at"`
 	ShippedAt          *int64  `json:"shipped_at"`
@@ -212,11 +213,11 @@ func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error)
 	}
 	query := `
 		INSERT INTO invoices (
-			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, status_revision, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		) VALUES (
-			@id, @issuer, @buyer, @face_value, @discount_bps, @funded_amount, @due_date, @status, @created_at,
+			@id, @issuer, @buyer, @face_value, @discount_bps, @funded_amount, @due_date, @status, @status_revision, @created_at,
 			@funded_at, @shipped_at, @issuer_confirmed, @buyer_confirmed, @buyer_confirmed_at, @repaid_at,
 			@attestation_agent_id, @risk_score_bps, @evidence_hash, @attested_at
 		)
@@ -231,6 +232,7 @@ func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error)
 		"funded_amount":        inv.FundedAmount,
 		"due_date":             inv.DueDate,
 		"status":               inv.Status,
+		"status_revision":      inv.StatusRevision,
 		"created_at":           inv.CreatedAt,
 		"funded_at":            inv.FundedAt,
 		"shipped_at":           inv.ShippedAt,
@@ -252,7 +254,7 @@ func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error)
 
 func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, error) {
 	query := `
-		SELECT id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+		SELECT id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, status_revision, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
 		FROM invoices WHERE id = $1
@@ -260,7 +262,7 @@ func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, erro
 	var inv DbInvoice
 	err := q.QueryRow(ctx, query, id).Scan(
 		&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
-		&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
+		&inv.DueDate, &inv.Status, &inv.StatusRevision, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 		&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 		&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
 	)

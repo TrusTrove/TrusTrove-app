@@ -468,3 +468,39 @@ func TestHandleGetInvoices_InvalidCursorReturns400(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleGetInvoiceByID_ExposesStatusRevision(t *testing.T) {
+	h := &APIHandler{
+		getInvoiceByIDFn: func(_ context.Context, id string) (*db.DbInvoice, error) {
+			return &db.DbInvoice{
+				ID:             id,
+				Issuer:         "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+				Buyer:          "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+				FaceValue:      "1000000000",
+				FundedAmount:   "980000000",
+				DueDate:        1798675200,
+				Status:         "Funded",
+				StatusRevision: 2,
+				CreatedAt:      1790000000,
+			}, nil
+		},
+	}
+
+	r := chi.NewRouter()
+	r.Get("/invoices/{id}", h.HandleGetInvoiceByID)
+
+	req := httptest.NewRequest(http.MethodGet, "/invoices/inv-rev-2", nil)
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rr.Code)
+	}
+	var payload map[string]interface{}
+	if err := json.NewDecoder(rr.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+	if rev, ok := payload["status_revision"].(float64); !ok || int64(rev) != 2 {
+		t.Fatalf("status_revision = %v (present=%v), want 2", payload["status_revision"], ok)
+	}
+}
