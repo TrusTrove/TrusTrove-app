@@ -65,6 +65,8 @@ type Config struct {
 	JWTSecretGenerated       bool
 	JWTExpiryHours           int
 	CORSAllowedOrigins       []string
+	CORSMaxAge               int
+	AuthNonceStore           string
 	TrustedProxyCIDRs        []string
 	RateLimitRPS             int
 	InvoiceRateLimit         int
@@ -215,6 +217,16 @@ func LoadConfig() (*Config, error) {
 		corsOrigins = []string{"http://localhost:3000"}
 	}
 
+	corsMaxAge := boundedInt("CORS_MAX_AGE", 600, 0, 86400)
+
+	authNonceStore := strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_NONCE_STORE")))
+	if authNonceStore == "" {
+		authNonceStore = "memory"
+	}
+	if authNonceStore != "memory" && authNonceStore != "postgres" {
+		invalid = append(invalid, fmt.Sprintf("AUTH_NONCE_STORE=%q is invalid (expected \"memory\" or \"postgres\")", authNonceStore))
+	}
+
 	trustedProxyCIDRs := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"))
 	if trustedProxyCIDRs == "" {
 		trustedProxyCIDRs = "127.0.0.1/32,::1/128"
@@ -288,6 +300,8 @@ func LoadConfig() (*Config, error) {
 		JWTSecretGenerated:       jwtSecretGenerated,
 		JWTExpiryHours:           jwtExpiryHours,
 		CORSAllowedOrigins:       corsOrigins,
+		CORSMaxAge:               corsMaxAge,
+		AuthNonceStore:           authNonceStore,
 		TrustedProxyCIDRs:        trustedProxyList,
 		RateLimitRPS:             rateLimitRPS,
 		InvoiceRateLimit:         invoiceRateLimit,

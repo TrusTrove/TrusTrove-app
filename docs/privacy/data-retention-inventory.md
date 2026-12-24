@@ -45,6 +45,7 @@ database provider's backup policy does.
 | `pool_snapshots`, `pool_snapshot_history`, `pool_daily_snapshots` | Aggregate pool totals only; no addresses                                                           | None. Aggregates.                                                                                                                                                           |
 | `indexer_checkpoint`, `indexer_ledger_ranges`                     | Ledger numbers only                                                                                | None. Needed to resume indexing and to detect ledger gaps.                                                                                                                  |
 | `backfill_jobs`                                                   | Ledger range, progress and a truncated error message of each backfill run; no addresses            | None. Operational history of backfill runs; rows may be deleted once the run is no longer of interest.                                                                      |
+| `auth_nonces`                                                     | SEP-10 challenge nonces and expiry timestamps; no wallet addresses                                 | None. Consumed on use; expired rows are pruned on each challenge issue.                                                                                                     |
 
 ## 3. Webhook data (indexer database)
 

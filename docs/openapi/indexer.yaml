@@ -221,6 +221,36 @@ paths:
         "401":
           $ref: "#/components/responses/EnvelopeUnauthorized"
 
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Introspect the current bearer token
+      description: >-
+        Returns the subject (Stellar address), issued-at time, expiry and
+        network of the bearer token used for the request, so clients do not have
+        to decode untrusted claims themselves. Missing, malformed, tampered and
+        expired tokens return 401. The token itself is never echoed back.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Validated token claims
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+              examples:
+                session:
+                  value:
+                    subject: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+                    issued_at: 1767225600
+                    expiry: 1767312000
+                    network: Test SDF Network ; September 2015
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /events:
     get:
       tags: [Events]
@@ -1607,6 +1637,25 @@ components:
           type: integer
       required: [token, expires_in]
 
+    AuthSessionResponse:
+      type: object
+      properties:
+        subject:
+          type: string
+          description: Stellar address the token was issued to.
+        issued_at:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token was issued; 0 if the claim is absent.
+        expiry:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token expires; 0 if the claim is absent.
+        network:
+          type: string
+          description: Network passphrase the indexer is configured for.
+      required: [subject, issued_at, expiry, network]
+
     WebhookDeliveryAttempt:
       type: object
       description: >-
@@ -1822,6 +1871,10 @@ components:
           format: int64
         status:
           type: string
+          description: >-
+            Lifecycle state. The indexer database enforces this exact set with the
+            `invoices_status_check` constraint, so no other value is ever persisted.
+            Migration 031 logs any pre-existing rows outside this set.
           enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
         created_at:
           type: integer
