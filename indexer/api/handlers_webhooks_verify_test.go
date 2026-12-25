@@ -181,8 +181,8 @@ func TestHandleCreateWebhookOrderedAndUnverified(t *testing.T) {
 		body string
 		want bool
 	}{
-		{`{"url":"https://example.com/hook","event_types":["all"]}`, false},
-		{`{"url":"https://example.com/hook","event_types":["all"],"ordered_delivery":true}`, true},
+		{`{"url":"https://example.com/hook","event_types":["invoice.created"]}`, false},
+		{`{"url":"https://example.com/hook","event_types":["invoice.created"],"ordered_delivery":true}`, true},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/webhooks", bytes.NewBufferString(tc.body))
 		req.Header.Set("Content-Type", "application/json")

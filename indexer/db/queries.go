@@ -13,25 +13,27 @@ import (
 )
 
 type DbInvoice struct {
-	ID                 string  `json:"id"`
-	Issuer             string  `json:"issuer"`
-	Buyer              string  `json:"buyer"`
-	FaceValue          string  `json:"face_value"` // BigInt represented as string for JSON/SQL numeric safety
-	DiscountBps        int     `json:"discount_bps"`
-	FundedAmount       string  `json:"funded_amount"`
-	DueDate            int64   `json:"due_date"`
-	Status             string  `json:"status"`
-	CreatedAt          int64   `json:"created_at"`
-	FundedAt           *int64  `json:"funded_at"`
-	ShippedAt          *int64  `json:"shipped_at"`
-	IssuerConfirmed    bool    `json:"issuer_confirmed"`
-	BuyerConfirmed     bool    `json:"buyer_confirmed"`
-	BuyerConfirmedAt   *int64  `json:"buyer_confirmed_at"`
-	RepaidAt           *int64  `json:"repaid_at"`
-	AttestationAgentID *string `json:"attestation_agent_id"`
-	RiskScoreBps       *int    `json:"risk_score_bps"`
-	EvidenceHash       *string `json:"evidence_hash"`
-	AttestedAt         *int64  `json:"attested_at"`
+	ID                   string  `json:"id"`
+	Issuer               string  `json:"issuer"`
+	Buyer                string  `json:"buyer"`
+	FaceValue            string  `json:"face_value"` // BigInt represented as string for JSON/SQL numeric safety
+	DiscountBps          int     `json:"discount_bps"`
+	FundedAmount         string  `json:"funded_amount"`
+	DueDate              int64   `json:"due_date"`
+	Status               string  `json:"status"`
+	CreatedAt            int64   `json:"created_at"`
+	FundedAt             *int64  `json:"funded_at"`
+	ShippedAt            *int64  `json:"shipped_at"`
+	IssuerConfirmed      bool    `json:"issuer_confirmed"`
+	BuyerConfirmed       bool    `json:"buyer_confirmed"`
+	BuyerConfirmedAt     *int64  `json:"buyer_confirmed_at"`
+	RepaidAt             *int64  `json:"repaid_at"`
+	AttestationAgentID   *string `json:"attestation_agent_id"`
+	RiskScoreBps         *int    `json:"risk_score_bps"`
+	EvidenceHash         *string `json:"evidence_hash"`
+	AttestedAt           *int64  `json:"attested_at"`
+	DeliveryEvidenceHash *string `json:"delivery_evidence_hash"`
+	BuyerAcknowledgedAt  *int64  `json:"buyer_acknowledged_at"`
 }
 
 type DbPoolStats struct {
@@ -214,34 +216,38 @@ func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error)
 		INSERT INTO invoices (
 			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		) VALUES (
 			@id, @issuer, @buyer, @face_value, @discount_bps, @funded_amount, @due_date, @status, @created_at,
 			@funded_at, @shipped_at, @issuer_confirmed, @buyer_confirmed, @buyer_confirmed_at, @repaid_at,
-			@attestation_agent_id, @risk_score_bps, @evidence_hash, @attested_at
+			@attestation_agent_id, @risk_score_bps, @evidence_hash, @attested_at,
+			@delivery_evidence_hash, @buyer_acknowledged_at
 		)
 		ON CONFLICT (id) DO NOTHING
 	`
 	args := pgx.NamedArgs{
-		"id":                   inv.ID,
-		"issuer":               inv.Issuer,
-		"buyer":                inv.Buyer,
-		"face_value":           inv.FaceValue,
-		"discount_bps":         inv.DiscountBps,
-		"funded_amount":        inv.FundedAmount,
-		"due_date":             inv.DueDate,
-		"status":               inv.Status,
-		"created_at":           inv.CreatedAt,
-		"funded_at":            inv.FundedAt,
-		"shipped_at":           inv.ShippedAt,
-		"issuer_confirmed":     inv.IssuerConfirmed,
-		"buyer_confirmed":      inv.BuyerConfirmed,
-		"buyer_confirmed_at":   inv.BuyerConfirmedAt,
-		"repaid_at":            inv.RepaidAt,
-		"attestation_agent_id": inv.AttestationAgentID,
-		"risk_score_bps":       inv.RiskScoreBps,
-		"evidence_hash":        inv.EvidenceHash,
-		"attested_at":          inv.AttestedAt,
+		"id":                     inv.ID,
+		"issuer":                 inv.Issuer,
+		"buyer":                  inv.Buyer,
+		"face_value":             inv.FaceValue,
+		"discount_bps":           inv.DiscountBps,
+		"funded_amount":          inv.FundedAmount,
+		"due_date":               inv.DueDate,
+		"status":                 inv.Status,
+		"created_at":             inv.CreatedAt,
+		"funded_at":              inv.FundedAt,
+		"shipped_at":             inv.ShippedAt,
+		"issuer_confirmed":       inv.IssuerConfirmed,
+		"buyer_confirmed":        inv.BuyerConfirmed,
+		"buyer_confirmed_at":     inv.BuyerConfirmedAt,
+		"repaid_at":              inv.RepaidAt,
+		"attestation_agent_id":   inv.AttestationAgentID,
+		"risk_score_bps":         inv.RiskScoreBps,
+		"evidence_hash":          inv.EvidenceHash,
+		"attested_at":            inv.AttestedAt,
+		"delivery_evidence_hash": inv.DeliveryEvidenceHash,
+		"buyer_acknowledged_at":  inv.BuyerAcknowledgedAt,
 	}
 	tag, err := q.Exec(ctx, query, args)
 	if err != nil {
@@ -254,7 +260,8 @@ func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, erro
 	query := `
 		SELECT id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		FROM invoices WHERE id = $1
 	`
 	var inv DbInvoice
@@ -263,6 +270,7 @@ func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, erro
 		&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 		&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 		&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+		&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -348,6 +356,42 @@ func UpdateInvoiceAttestation(ctx context.Context, q Querier, invoiceID, agentID
 	}
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("queries: update invoice attestation: %w: %s", ErrInvoiceNotFound, invoiceID)
+	}
+	return nil
+}
+
+// UpdateInvoiceDeliveryEvidence stores the delivery evidence hash attached by
+// the buyer or issuer after shipment.
+func UpdateInvoiceDeliveryEvidence(ctx context.Context, q Querier, invoiceID, deliveryEvidenceHash string) error {
+	query := `
+		UPDATE invoices
+		SET delivery_evidence_hash = $1
+		WHERE id = $2
+	`
+	tag, err := q.Exec(ctx, query, deliveryEvidenceHash, invoiceID)
+	if err != nil {
+		return fmt.Errorf("queries: update invoice delivery evidence: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("queries: update invoice delivery evidence: %w: %s", ErrInvoiceNotFound, invoiceID)
+	}
+	return nil
+}
+
+// UpdateInvoiceBuyerAcknowledged records when the buyer acknowledged the
+// invoice so the issuer could list it for financing.
+func UpdateInvoiceBuyerAcknowledged(ctx context.Context, q Querier, invoiceID string, acknowledgedAt int64) error {
+	query := `
+		UPDATE invoices
+		SET buyer_acknowledged_at = $1
+		WHERE id = $2
+	`
+	tag, err := q.Exec(ctx, query, acknowledgedAt, invoiceID)
+	if err != nil {
+		return fmt.Errorf("queries: update invoice buyer acknowledged: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("queries: update invoice buyer acknowledged: %w: %s", ErrInvoiceNotFound, invoiceID)
 	}
 	return nil
 }

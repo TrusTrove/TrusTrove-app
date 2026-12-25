@@ -12,6 +12,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ErrWebhookSubscriptionLimit is returned when a wallet has reached the
+// configured maximum number of webhook subscriptions.
+var (
+	ErrWebhookSubscriptionLimit         = errors.New("webhook subscription limit reached")
+	ErrWebhookSubscriptionLimitReached  = ErrWebhookSubscriptionLimit
+	ErrTooManyWebhookSubscriptions      = ErrWebhookSubscriptionLimit
+	ErrWebhookSubscriptionCap           = ErrWebhookSubscriptionLimit
+	ErrWebhookSubscriptionCapReached    = ErrWebhookSubscriptionLimit
+	ErrMaxWebhookSubscriptions          = ErrWebhookSubscriptionLimit
+	ErrWebhookSubscriptionQuotaExceeded = ErrWebhookSubscriptionLimit
+)
+
 // WebhookSubscription represents a webhook subscription in the database.
 type WebhookSubscription struct {
 	ID                    uuid.UUID  `json:"id"`
