@@ -82,7 +82,8 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 		SELECT
 			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		FROM invoices%s
 		ORDER BY created_at DESC, id DESC
 		LIMIT $%d
@@ -102,6 +103,7 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, after 
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+			&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
 		); err != nil {
 			return nil, "", fmt.Errorf("queries: scan invoice: %w", err)
 		}
@@ -161,7 +163,8 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 		SELECT
 			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		FROM invoices%s
 		ORDER BY created_at DESC, id DESC
 		LIMIT $%d OFFSET $%d
@@ -182,6 +185,7 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+			&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
 		); err != nil {
 			return nil, 0, fmt.Errorf("queries: scan invoice: %w", err)
 		}
@@ -218,7 +222,8 @@ func GetInvoicesForIssuerExport(ctx context.Context, issuer, status, asset strin
 		SELECT
 			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		FROM invoices
 		WHERE %s
 		ORDER BY created_at DESC, id DESC
@@ -238,6 +243,7 @@ func GetInvoicesForIssuerExport(ctx context.Context, issuer, status, asset strin
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+			&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
 		); err != nil {
 			return nil, fmt.Errorf("queries: scan export invoice: %w", err)
 		}

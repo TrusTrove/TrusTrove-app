@@ -377,6 +377,66 @@ func (l *EventListener) handleAttestationSubmitted(ctx context.Context, tx db.Qu
 	slog.Info("Indexed event: AttestationSubmitted", "id", invoiceID, "agentID", agentID, "riskScoreBps", riskScoreBps)
 	return nil
 }
+
+// handleDeliveryEvidenceRecorded parses delivery_evidence_recorded.
+// Topic format: ["delivery_evidence_recorded", invoice_id_bytes, actor_address].
+// Value: evidence_hash (BytesN<32>).
+func (l *EventListener) handleDeliveryEvidenceRecorded(ctx context.Context, tx db.Querier, event SorobanEvent) error {
+	if len(event.Topic) < 2 {
+		return fmt.Errorf("invalid topic length for delivery evidence event")
+	}
+
+	var idVal xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal); err != nil {
+		return fmt.Errorf("parse topic invoice_id: %w", err)
+	}
+	invoiceID := xdrutil.ParseBytes(idVal)
+	if invoiceID == "" {
+		return fmt.Errorf("delivery evidence event: topic invoice_id is not bytes")
+	}
+
+	var val xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
+		return fmt.Errorf("parse delivery evidence hash: %w", err)
+	}
+	evidenceHash := xdrutil.ParseBytes(val)
+	if evidenceHash == "" {
+		return fmt.Errorf("delivery evidence event: value is not a byte hash")
+	}
+
+	if err := db.UpdateInvoiceDeliveryEvidence(ctx, tx, invoiceID, evidenceHash); err != nil {
+		return err
+	}
+
+	slog.Info("Indexed event: DeliveryEvidenceRecorded", "id", invoiceID, "evidenceHash", evidenceHash)
+	return nil
+}
+
+// handleBuyerListingAcknowledged parses buyer_listing_acknowledged.
+// Topic format: ["buyer_listing_acknowledged", invoice_id_bytes, buyer_address].
+// Value: () (void).
+func (l *EventListener) handleBuyerListingAcknowledged(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
+	if len(event.Topic) < 2 {
+		return fmt.Errorf("invalid topic length for buyer listing acknowledgement event")
+	}
+
+	var idVal xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal); err != nil {
+		return fmt.Errorf("parse topic invoice_id: %w", err)
+	}
+	invoiceID := xdrutil.ParseBytes(idVal)
+	if invoiceID == "" {
+		return fmt.Errorf("buyer listing acknowledgement event: topic invoice_id is not bytes")
+	}
+
+	if err := db.UpdateInvoiceBuyerAcknowledged(ctx, tx, invoiceID, ledgerClosedAt); err != nil {
+		return err
+	}
+
+	slog.Info("Indexed event: BuyerListingAcknowledged", "id", invoiceID, "acknowledgedAt", ledgerClosedAt)
+	return nil
+}
+
 func (l *EventListener) handleRegistrationEvent(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64, eventName string) error {
 	// Topic format: ["issuer_registered" / "buyer_registered", account_address]
 	if len(event.Topic) < 2 {
@@ -616,6 +676,10 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 			err = l.handleInvoiceDefaulted(ctx, tx, event)
 		case "submit_attestation", "AttestationSubmitted":
 			err = l.handleAttestationSubmitted(ctx, tx, event, ledgerClosedAt)
+		case "record_delivery_evidence", "delivery_evidence_recorded":
+			err = l.handleDeliveryEvidenceRecorded(ctx, tx, event)
+		case "acknowledge_listing", "buyer_listing_acknowledged":
+			err = l.handleBuyerListingAcknowledged(ctx, tx, event, ledgerClosedAt)
 		case "issuer_registered", "buyer_registered":
 			// Registry contract registrations are logged (and de-duplicated)
 			// via events_log inside this transaction but have no invoice
