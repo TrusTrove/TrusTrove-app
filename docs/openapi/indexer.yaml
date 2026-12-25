@@ -452,7 +452,9 @@ paths:
     post:
       tags: [Invoices]
       summary: Create invoice
-      description: Creates an off-chain/indexed invoice record. Requires JWT from the SEP-10 auth flow.
+      description: >-
+        Creates an invoice through the invoice contract's `create` entry point.
+        Requires JWT from the SEP-10 auth flow.
       security:
         - bearerAuth: []
       requestBody:
@@ -467,6 +469,8 @@ paths:
                   buyer: GBUYERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                   face_value: "10000000000"
                   due_date: 1790000000
+                  funding_asset: CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS
+                  memo_hash: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
                   document_hash: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       responses:
         "201":
@@ -1789,10 +1793,25 @@ components:
           description: >-
             Unix timestamp in seconds. Must be in the future and no more than
             5 years from the time the request is validated.
+        funding_asset:
+          type: string
+          description: >-
+            SAC contract ID (C...) of the asset used to fund and settle the
+            invoice. Optional. When omitted, the indexer defaults to the SAC
+            contract ID derived from the configured USDC asset
+            (`USDC_ISSUER` and `USDC_ASSET_CODE`) on the configured network.
+            An invalid contract ID returns 400.
+        memo_hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: >-
+            Optional lowercase, unprefixed 32-byte hex memo hash passed to the
+            invoice contract as `Option<BytesN<32>>`. When omitted, the
+            contract receives an empty memo (`ScVal::Void`).
         document_hash:
           type: string
           pattern: "^[0-9a-f]{64}$"
-          description: Optional lowercase, unprefixed SHA-256 hash of the invoice document. Required for Underwrite duplicate detection.
+          description: Optional lowercase, unprefixed SHA-256 hash of the invoice document. Required for Underwrite detection.
       required: [buyer, face_value, due_date]
 
     DocumentHashMatches:

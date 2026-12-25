@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"trusttrove/indexer/soroban"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/strkey"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 	"github.com/stellar/go-stellar-sdk/xdr"
 )
@@ -49,6 +52,8 @@ type createInvoiceRequest struct {
 	FaceValue    string `json:"face_value"`
 	DueDate      int64  `json:"due_date"`
 	DocumentHash string `json:"document_hash,omitempty"`
+	FundingAsset string `json:"funding_asset,omitempty"`
+	MemoHash     string `json:"memo_hash,omitempty"`
 }
 
 var documentHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -56,10 +61,12 @@ var documentHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // createInvoiceParams holds the validated contract arguments derived from a
 // createInvoiceRequest plus the authenticated issuer.
 type createInvoiceParams struct {
-	Issuer    string
-	Buyer     string
-	FaceValue *big.Int
-	DueDate   uint64
+	Issuer       string
+	Buyer        string
+	FaceValue    *big.Int
+	DueDate      uint64
+	FundingAsset string
+	MemoHash     string
 }
 
 // HandleCreateInvoice serves POST /invoices (protected). It is an orchestration
@@ -71,7 +78,22 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	params, err := validateCreateInvoiceRequest(r.Context(), body)
+	defaultFundingAsset := ""
+	if body.FundingAsset == "" {
+		// Resolve the configured USDC SAC only when the caller omitted the
+		// field, and only after the request has an authenticated issuer so a
+		// bad server config cannot mask a 401 response.
+		if _, ok := GetUserAddress(r.Context()); ok {
+			var err error
+			defaultFundingAsset, err = h.defaultUSDCAssetContractID()
+			if err != nil {
+				internalError(w, r, "failed to resolve default funding asset", err)
+				return
+			}
+		}
+	}
+
+	params, err := validateCreateInvoiceRequest(r.Context(), body, defaultFundingAsset)
 	if err != nil {
 		writeHTTPError(w, r, err)
 		return
@@ -104,9 +126,10 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 
 // validateCreateInvoiceRequest checks that the caller is authenticated and that
 // the request body carries a well-formed buyer address, a positive face value
-// within the u128 range, and a due date inside the accepted window. It performs
-// no I/O, so it is unit-testable on its own.
-func validateCreateInvoiceRequest(ctx context.Context, body createInvoiceRequest) (*createInvoiceParams, error) {
+// within the u128 range, a due date inside the accepted window, a valid funding
+// asset contract ID (or uses defaultFundingAsset when omitted), and an optional
+// 32-byte memo hash. It performs no I/O, so it is unit-testable on its own.
+func validateCreateInvoiceRequest(ctx context.Context, body createInvoiceRequest, defaultFundingAsset string) (*createInvoiceParams, error) {
 	issuer, ok := GetUserAddress(ctx)
 	if !ok || issuer == "" {
 		return nil, httpErrorf(http.StatusUnauthorized, "Unauthorized: user address missing from context")
@@ -118,9 +141,20 @@ func validateCreateInvoiceRequest(ctx context.Context, body createInvoiceRequest
 	if body.DocumentHash != "" && !documentHashPattern.MatchString(body.DocumentHash) {
 		return nil, httpErrorf(http.StatusBadRequest, "invalid document_hash: must be 64 lowercase hexadecimal characters without a 0x prefix")
 	}
+	if body.MemoHash != "" && !documentHashPattern.MatchString(body.MemoHash) {
+		return nil, httpErrorf(http.StatusBadRequest, "invalid memo_hash: must be 64 lowercase hexadecimal characters without a 0x prefix")
+	}
 
 	if _, err := keypair.Parse(body.Buyer); err != nil {
 		return nil, httpErrorf(http.StatusBadRequest, "invalid buyer address")
+	}
+
+	fundingAsset := body.FundingAsset
+	if fundingAsset == "" {
+		fundingAsset = defaultFundingAsset
+	}
+	if !isValidAssetContractID(fundingAsset) {
+		return nil, httpErrorf(http.StatusBadRequest, "invalid funding_asset: must be a Stellar asset contract ID (C...)")
 	}
 
 	// Reject absurdly long decimal strings before parsing so a huge request
@@ -144,11 +178,28 @@ func validateCreateInvoiceRequest(ctx context.Context, body createInvoiceRequest
 	}
 
 	return &createInvoiceParams{
-		Issuer:    issuer,
-		Buyer:     body.Buyer,
-		FaceValue: faceValueBig,
-		DueDate:   dueDate,
+		Issuer:       issuer,
+		Buyer:        body.Buyer,
+		FaceValue:    faceValueBig,
+		DueDate:      dueDate,
+		FundingAsset: fundingAsset,
+		MemoHash:     body.MemoHash,
 	}, nil
+}
+
+// defaultUSDCAssetContractID derives the Stellar Asset Contract ID for the
+// configured USDC asset on the configured network. POST /invoices uses it when
+// the request omits funding_asset.
+func (h *APIHandler) defaultUSDCAssetContractID() (string, error) {
+	asset, err := xdr.NewCreditAsset(h.cfg.USDCAssetCode, h.cfg.USDCIssuer)
+	if err != nil {
+		return "", err
+	}
+	contractID, err := asset.ContractID(h.cfg.NetworkPassphrase)
+	if err != nil {
+		return "", err
+	}
+	return strkey.Encode(strkey.VersionByteContract, contractID[:])
 }
 
 // validateDueDate ensures due_date is a future timestamp below the maximum
@@ -245,12 +296,35 @@ func buildCreateInvoiceOp(contractID string, params *createInvoiceParams) (*txnb
 		return nil, httpErrorf(http.StatusBadRequest, "invalid face value: %s", err.Error())
 	}
 	dueDateVal := soroban.MakeU64ScVal(params.DueDate)
+	fundingAssetVal, err := soroban.MakeAddressScVal(params.FundingAsset)
+	if err != nil {
+		return nil, httpErrorf(http.StatusInternalServerError, "failed to build funding asset address")
+	}
+	memoHashVal, err := makeMemoHashScVal(params.MemoHash)
+	if err != nil {
+		return nil, httpErrorf(http.StatusBadRequest, "invalid memo_hash: %s", err.Error())
+	}
 
-	op, err := soroban.BuildInvokeContractOp(contractID, "create", []xdr.ScVal{issuerVal, buyerVal, faceValueVal, dueDateVal})
+	op, err := soroban.BuildInvokeContractOp(contractID, "create", []xdr.ScVal{issuerVal, buyerVal, faceValueVal, dueDateVal, fundingAssetVal, memoHashVal})
 	if err != nil {
 		return nil, httpErrorf(http.StatusInternalServerError, "failed to build contract operation")
 	}
 	return op, nil
+}
+
+// makeMemoHashScVal turns an optional 64-character hex memo hash into the
+// contract's Option<BytesN<32>> argument: ScVal::Void when absent, and a
+// 32-byte ScVal::Bytes value when present.
+func makeMemoHashScVal(memoHash string) (xdr.ScVal, error) {
+	if memoHash == "" {
+		return xdr.ScVal{Type: xdr.ScValTypeScvVoid}, nil
+	}
+	memoBytes, err := hex.DecodeString(memoHash)
+	if err != nil || len(memoBytes) != 32 {
+		return xdr.ScVal{}, fmt.Errorf("memo_hash must be 32 bytes of lowercase hexadecimal")
+	}
+	scBytes := xdr.ScBytes(memoBytes)
+	return xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &scBytes}, nil
 }
 
 // simulateCreateInvoiceTx simulates txBase64 and returns the simulation
