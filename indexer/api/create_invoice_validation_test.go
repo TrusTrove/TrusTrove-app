@@ -12,6 +12,10 @@ import (
 	"github.com/stellar/go-stellar-sdk/keypair"
 )
 
+// validFundingAsset is a well-formed SAC contract ID used as the default in
+// validation tests that do not exercise funding_asset explicitly.
+const validFundingAsset = "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS"
+
 // futureDueDate returns a due date comfortably inside the accepted window
 // (tomorrow), since validation rejects timestamps in the past.
 func futureDueDate() int64 {
@@ -167,7 +171,7 @@ func TestValidateCreateInvoiceRequest(t *testing.T) {
 				ctx = WithUserAddress(ctx, tt.issuer)
 			}
 
-			params, err := validateCreateInvoiceRequest(ctx, tt.body)
+			params, err := validateCreateInvoiceRequest(ctx, tt.body, validFundingAsset)
 			if err == nil {
 				t.Fatalf("expected validation to fail, got params %+v", params)
 			}
@@ -198,13 +202,77 @@ func TestValidateCreateInvoiceRequest_DocumentHash(t *testing.T) {
 		DueDate:      time.Now().Add(24 * time.Hour).Unix(),
 		DocumentHash: valid,
 	}
-	if _, err := validateCreateInvoiceRequest(ctx, body); err != nil {
+	if _, err := validateCreateInvoiceRequest(ctx, body, validFundingAsset); err != nil {
 		t.Fatalf("valid document hash: %v", err)
 	}
 	for _, hash := range []string{"not-a-hash", "0x" + valid, strings.ToUpper(valid)} {
 		body.DocumentHash = hash
-		if _, err := validateCreateInvoiceRequest(ctx, body); err == nil {
+		if _, err := validateCreateInvoiceRequest(ctx, body, validFundingAsset); err == nil {
 			t.Fatalf("expected document hash %q to be rejected", hash)
+		}
+	}
+}
+
+func TestValidateCreateInvoiceRequest_FundingAsset(t *testing.T) {
+	ctx := WithUserAddress(context.Background(), validHistoryAddress)
+	base := createInvoiceRequest{
+		Buyer:     validHistoryAddress,
+		FaceValue: "1000",
+		DueDate:   futureDueDate(),
+	}
+
+	// Omitted funding_asset falls back to the configured default.
+	params, err := validateCreateInvoiceRequest(ctx, base, validFundingAsset)
+	if err != nil {
+		t.Fatalf("default funding asset: %v", err)
+	}
+	if params.FundingAsset != validFundingAsset {
+		t.Errorf("funding asset: got %q, want %q", params.FundingAsset, validFundingAsset)
+	}
+
+	// An explicit funding_asset overrides the default.
+	explicit := "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+	base.FundingAsset = explicit
+	params, err = validateCreateInvoiceRequest(ctx, base, validFundingAsset)
+	if err != nil {
+		t.Fatalf("explicit funding asset: %v", err)
+	}
+	if params.FundingAsset != explicit {
+		t.Errorf("funding asset: got %q, want %q", params.FundingAsset, explicit)
+	}
+
+	// An invalid funding_asset is rejected with 400.
+	base.FundingAsset = "not-a-contract"
+	if _, err := validateCreateInvoiceRequest(ctx, base, validFundingAsset); err == nil {
+		t.Fatal("expected invalid funding_asset to be rejected")
+	} else {
+		var he *httpError
+		if !errors.As(err, &he) || he.Status() != http.StatusBadRequest {
+			t.Fatalf("expected 400 *httpError, got %T (%v)", err, err)
+		}
+	}
+}
+
+func TestValidateCreateInvoiceRequest_MemoHash(t *testing.T) {
+	ctx := WithUserAddress(context.Background(), validHistoryAddress)
+	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	body := createInvoiceRequest{
+		Buyer:     validHistoryAddress,
+		FaceValue: "1000",
+		DueDate:   futureDueDate(),
+		MemoHash:  valid,
+	}
+	params, err := validateCreateInvoiceRequest(ctx, body, validFundingAsset)
+	if err != nil {
+		t.Fatalf("valid memo hash: %v", err)
+	}
+	if params.MemoHash != valid {
+		t.Errorf("memo hash: got %q, want %q", params.MemoHash, valid)
+	}
+	for _, hash := range []string{"not-a-hash", "0x" + valid, strings.ToUpper(valid)} {
+		body.MemoHash = hash
+		if _, err := validateCreateInvoiceRequest(ctx, body, validFundingAsset); err == nil {
+			t.Fatalf("expected memo hash %q to be rejected", hash)
 		}
 	}
 }
@@ -224,7 +292,7 @@ func TestValidateCreateInvoiceRequest_ValidRequestReturnsParams(t *testing.T) {
 		Buyer:     buyer.Address(),
 		FaceValue: largeFaceValue.String(),
 		DueDate:   dueDate,
-	})
+	}, validFundingAsset)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -240,6 +308,9 @@ func TestValidateCreateInvoiceRequest_ValidRequestReturnsParams(t *testing.T) {
 	if params.DueDate != uint64(dueDate) {
 		t.Errorf("due date: got %d, want %d", params.DueDate, dueDate)
 	}
+	if params.FundingAsset != validFundingAsset {
+		t.Errorf("funding asset: got %q, want %q", params.FundingAsset, validFundingAsset)
+	}
 }
 
 // TestValidateCreateInvoiceRequest_FaceValueBoundaries pins the u128 ceiling:
@@ -254,7 +325,7 @@ func TestValidateCreateInvoiceRequest_FaceValueBoundaries(t *testing.T) {
 		Buyer:     buyer.Address(),
 		FaceValue: maxU128.String(),
 		DueDate:   futureDueDate(),
-	})
+	}, validFundingAsset)
 	if err != nil {
 		t.Fatalf("expected 2^128 - 1 to be accepted, got error: %v", err)
 	}
@@ -276,7 +347,7 @@ func TestValidateCreateInvoiceRequest_DueDateBoundaries(t *testing.T) {
 		Buyer:     buyer.Address(),
 		FaceValue: "1000",
 		DueDate:   nearHorizon,
-	})
+	}, validFundingAsset)
 	if err != nil {
 		t.Fatalf("expected due date just inside the horizon to be accepted, got error: %v", err)
 	}
@@ -289,7 +360,7 @@ func TestValidateCreateInvoiceRequest_DueDateBoundaries(t *testing.T) {
 		Buyer:     buyer.Address(),
 		FaceValue: "1000",
 		DueDate:   time.Now().Unix() - 1,
-	}); err == nil {
+	}, validFundingAsset); err == nil {
 		t.Fatal("expected past due date to be rejected")
 	}
 }

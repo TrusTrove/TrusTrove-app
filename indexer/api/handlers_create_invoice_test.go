@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -38,6 +39,226 @@ func invoiceRequest(t *testing.T, h *APIHandler, issuer, buyer, faceValue string
 	recorder := httptest.NewRecorder()
 	h.HandleCreateInvoice(recorder, req)
 	return recorder
+}
+
+func TestHandleCreateInvoice_InvalidFundingAssetAndMemoHash(t *testing.T) {
+	h := newTestHandler(t)
+	issuer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate issuer keypair: %v", err)
+	}
+	buyer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate buyer keypair: %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		extra    map[string]interface{}
+		wantBody string
+	}{
+		{
+			name:     "invalid funding asset",
+			extra:    map[string]interface{}{"funding_asset": "not-a-contract"},
+			wantBody: "invalid funding_asset",
+		},
+		{
+			name:     "invalid memo hash",
+			extra:    map[string]interface{}{"memo_hash": "not-a-hash"},
+			wantBody: "invalid memo_hash",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := map[string]interface{}{
+				"buyer":      buyer.Address(),
+				"face_value": "1000",
+				"due_date":   time.Now().Add(24 * time.Hour).Unix(),
+			}
+			for k, v := range tt.extra {
+				fields[k] = v
+			}
+			body, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatalf("marshal request: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/invoices", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(WithUserAddress(req.Context(), issuer.Address()))
+			recorder := httptest.NewRecorder()
+			h.HandleCreateInvoice(recorder, req)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("got status %d, want %d; body: %s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+			}
+			if !strings.Contains(recorder.Body.String(), tt.wantBody) {
+				t.Fatalf("expected %q in body, got %q", tt.wantBody, recorder.Body.String())
+			}
+		})
+	}
+}
+
+// TestHandleCreateInvoice_BuildsSixContractArgs asserts that the invoke op sent
+// to Soroban carries all six create arguments in contract order, with the
+// default USDC SAC when funding_asset is omitted and ScVal::Void for an empty
+// memo_hash.
+func TestHandleCreateInvoice_BuildsSixContractArgs(t *testing.T) {
+	const explicitAsset = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+	const memoHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name         string
+		fundingAsset string
+		memoHash     string
+	}{
+		{name: "default funding asset and void memo"},
+		{name: "explicit funding asset and memo hash", fundingAsset: explicitAsset, memoHash: memoHash},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHandler(t)
+			h.cfg.InvoiceContractID = "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS"
+
+			issuer, err := keypair.Random()
+			if err != nil {
+				t.Fatalf("generate issuer keypair: %v", err)
+			}
+			buyer, err := keypair.Random()
+			if err != nil {
+				t.Fatalf("generate buyer keypair: %v", err)
+			}
+
+			invoiceID := []byte("invoice-1")
+			invoiceIDVal := xdr.ScBytes(invoiceID)
+			invoiceIDScVal := xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &invoiceIDVal}
+			invoiceIDXDR, err := invoiceIDScVal.MarshalBinary()
+			if err != nil {
+				t.Fatalf("marshal invoice id ScVal: %v", err)
+			}
+			transactionData, err := (xdr.SorobanTransactionData{}).MarshalBinary()
+			if err != nil {
+				t.Fatalf("marshal transaction data: %v", err)
+			}
+
+			var mu sync.Mutex
+			var sentTx string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request soroban.JsonRpcRequest
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				var response string
+				switch request.Method {
+				case "getAccount":
+					response = `{"jsonrpc":"2.0","id":1,"result":{"id":"` + h.serverKP.Address() + `","sequence":"1"}}`
+				case "simulateTransaction":
+					response = `{"jsonrpc":"2.0","id":1,"result":{"transactionData":"` + base64.StdEncoding.EncodeToString(transactionData) + `","minResourceFee":"100","results":[{"xdr":"` + base64.StdEncoding.EncodeToString(invoiceIDXDR) + `"}]}}`
+				case "sendTransaction":
+					paramsBytes, _ := json.Marshal(request.Params)
+					var params struct {
+						Transaction string `json:"transaction"`
+					}
+					_ = json.Unmarshal(paramsBytes, &params)
+					mu.Lock()
+					sentTx = params.Transaction
+					mu.Unlock()
+					response = `{"jsonrpc":"2.0","id":1,"result":{"hash":"test-hash","status":"PENDING"}}`
+				case "getTransaction":
+					response = `{"jsonrpc":"2.0","id":1,"result":{"status":"SUCCESS","hash":"test-hash"}}`
+				default:
+					response = `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`
+				}
+				_, _ = w.Write([]byte(response))
+			}))
+			defer server.Close()
+			h.cfg.SorobanRPCURL = server.URL
+
+			fields := map[string]interface{}{
+				"buyer":      buyer.Address(),
+				"face_value": "1000",
+				"due_date":   time.Now().Add(24 * time.Hour).Unix(),
+			}
+			if tt.fundingAsset != "" {
+				fields["funding_asset"] = tt.fundingAsset
+			}
+			if tt.memoHash != "" {
+				fields["memo_hash"] = tt.memoHash
+			}
+			body, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatalf("marshal request: %v", err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/invoices", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(WithUserAddress(req.Context(), issuer.Address()))
+			recorder := httptest.NewRecorder()
+			h.HandleCreateInvoice(recorder, req)
+
+			if recorder.Code != http.StatusCreated {
+				t.Fatalf("got status %d, want %d; body: %s", recorder.Code, http.StatusCreated, recorder.Body.String())
+			}
+
+			mu.Lock()
+			txBase64 := sentTx
+			mu.Unlock()
+			if txBase64 == "" {
+				t.Fatal("no transaction was sent to the RPC stub")
+			}
+
+			var env xdr.TransactionEnvelope
+			if err := xdr.SafeUnmarshalBase64(txBase64, &env); err != nil {
+				t.Fatalf("unmarshal transaction envelope: %v", err)
+			}
+			if env.V1 == nil || len(env.V1.Tx.Operations) != 1 {
+				t.Fatalf("expected one operation in envelope")
+			}
+			invoke := env.V1.Tx.Operations[0].Body.InvokeHostFunctionOp
+			if invoke == nil || invoke.HostFunction.InvokeContract == nil {
+				t.Fatal("missing invoke contract operation")
+			}
+			args := invoke.HostFunction.InvokeContract.Args
+			if len(args) != 6 {
+				t.Fatalf("invoke args: got %d, want 6", len(args))
+			}
+
+			expectedFunding := tt.fundingAsset
+			if expectedFunding == "" {
+				expectedFunding, err = h.defaultUSDCAssetContractID()
+				if err != nil {
+					t.Fatalf("derive default funding asset: %v", err)
+				}
+			}
+			expectedAddress, err := soroban.ParseAddressToScAddress(expectedFunding)
+			if err != nil {
+				t.Fatalf("parse expected funding asset: %v", err)
+			}
+			if args[4].Type != xdr.ScValTypeScvAddress || args[4].Address == nil || args[4].Address.ContractId == nil {
+				t.Fatalf("funding asset arg is not an address: %+v", args[4])
+			}
+			if *args[4].Address.ContractId != *expectedAddress.ContractId {
+				t.Errorf("funding asset arg: got %x, want %x", *args[4].Address.ContractId, *expectedAddress.ContractId)
+			}
+
+			if tt.memoHash == "" {
+				if args[5].Type != xdr.ScValTypeScvVoid {
+					t.Errorf("memo hash arg: got type %v, want ScvVoid", args[5].Type)
+				}
+			} else {
+				if args[5].Type != xdr.ScValTypeScvBytes || args[5].Bytes == nil {
+					t.Fatalf("memo hash arg is not bytes: %+v", args[5])
+				}
+				if got := hex.EncodeToString(*args[5].Bytes); got != tt.memoHash {
+					t.Errorf("memo hash arg: got %q, want %q", got, tt.memoHash)
+				}
+			}
+		})
+	}
 }
 
 func TestHandleCreateInvoice_InvalidRequests(t *testing.T) {

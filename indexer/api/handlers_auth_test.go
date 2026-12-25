@@ -29,6 +29,8 @@ func newTestHandler(t *testing.T) *APIHandler {
 		JWTSecret:         "test-jwt-secret-for-unit-tests",
 		JWTExpiryHours:    24,
 		ServerSeed:        serverKP.Seed(),
+		USDCIssuer:        "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+		USDCAssetCode:     "USDC",
 	}
 	h, err := NewAPIHandler(cfg)
 	if err != nil {
