@@ -1912,6 +1912,15 @@ components:
           type: integer
           format: int64
           nullable: true
+        delivery_evidence_hash:
+          type: string
+          nullable: true
+          description: Hexadecimal BytesN<32> delivery evidence hash recorded after shipment.
+        buyer_acknowledged_at:
+          type: integer
+          format: int64
+          nullable: true
+          description: Ledger close time when the buyer acknowledged the invoice for listing.
       required: [id, issuer, buyer, face_value, due_date, status]
 
     PaginatedInvoices:
