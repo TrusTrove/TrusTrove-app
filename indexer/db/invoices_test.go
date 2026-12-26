@@ -82,7 +82,7 @@ func TestGetInvoicesCursor_TraversesEqualTimestampsWithoutRepeats(t *testing.T) 
 	var order []string
 	var after *InvoiceCursor
 	for page := 0; page < 10; page++ {
-		invoices, next, err := GetInvoicesCursor(ctx, "", issuer, "", after, 2)
+		invoices, next, err := GetInvoicesCursor(ctx, "", issuer, "", 0, 0, after, 2)
 		if err != nil {
 			t.Fatalf("GetInvoicesCursor page %d: %v", page, err)
 		}
@@ -118,7 +118,7 @@ func TestGetInvoicesCursor_TraversesEqualTimestampsWithoutRepeats(t *testing.T) 
 func TestGetInvoicesCursor_EmptyResult(t *testing.T) {
 	skipIfNoDB(t)
 
-	invoices, next, err := GetInvoicesCursor(context.Background(), "", "GNOINVOICESFORTHISISSUERXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", "", nil, 10)
+	invoices, next, err := GetInvoicesCursor(context.Background(), "", "GNOINVOICESFORTHISISSUERXXXXXXXXXXXXXXXXXXXXXXXXXXXXX", "", 0, 0, nil, 10)
 	if err != nil {
 		t.Fatalf("GetInvoicesCursor: %v", err)
 	}
@@ -202,5 +202,55 @@ func TestGetInvoicesPageFiltered_ByFundingAsset(t *testing.T) {
 	}
 	if total != 0 || invoices == nil || len(invoices) != 0 {
 		t.Errorf("unknown asset: got total=%d len=%d nil=%v, want an empty page", total, len(invoices), invoices == nil)
+	}
+}
+
+func TestGetInvoicesCursor_CreatedAtRangeAndFundingAsset(t *testing.T) {
+	skipIfNoDB(t)
+
+	ctx := context.Background()
+	issuer := "GCURSORRANGETESTXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+	asset := "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS"
+	base := time.Now().Unix()
+	id := fmt.Sprintf("cursor-range-test-%d", time.Now().UnixNano())
+
+	for _, tc := range []struct {
+		id        string
+		createdAt int64
+	}{
+		{id + "-old", base - 200},
+		{id + "-in", base},
+		{id + "-new", base + 200},
+	} {
+		inv := &DbInvoice{
+			ID:           tc.id,
+			Issuer:       issuer,
+			Buyer:        "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+			FaceValue:    "500000000",
+			FundedAmount: "0",
+			DueDate:      base + 86400,
+			Status:       "Created",
+			CreatedAt:    tc.createdAt,
+		}
+		if _, err := InsertInvoice(ctx, Pool, inv); err != nil {
+			t.Fatalf("InsertInvoice %s: %v", tc.id, err)
+		}
+		if _, err := Pool.Exec(ctx, "UPDATE invoices SET funding_asset = $1 WHERE id = $2", asset, tc.id); err != nil {
+			t.Fatalf("set funding_asset for %s: %v", tc.id, err)
+		}
+		t.Cleanup(func() {
+			_, _ = Pool.Exec(ctx, "DELETE FROM invoices WHERE id = $1", tc.id)
+		})
+	}
+
+	invoices, _, err := GetInvoicesCursor(ctx, "", issuer, "", base-100, base+100, nil, 10)
+	if err != nil {
+		t.Fatalf("GetInvoicesCursor range: %v", err)
+	}
+	if len(invoices) != 1 || invoices[0].ID != id+"-in" {
+		t.Fatalf("range result = %+v, want only %s", invoices, id+"-in")
+	}
+	if invoices[0].FundingAsset != asset {
+		t.Errorf("FundingAsset = %q, want %q", invoices[0].FundingAsset, asset)
 	}
 }

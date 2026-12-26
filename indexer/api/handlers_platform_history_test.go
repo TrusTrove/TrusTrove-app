@@ -43,8 +43,41 @@ func TestHandleGetInvoicesByDocumentHash(t *testing.T) {
 		if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
+		if len(body.InvoiceIDs) != 2 || body.InvoiceIDs[0] != "11" || body.InvoiceIDs[1] != "22" {
+			t.Fatalf("invoiceIds = %#v", body.InvoiceIDs)
+		}
+	})
+
+	t.Run("legacy 0x format is still available", func(t *testing.T) {
+		h := &APIHandler{getInvoiceIDsByDocumentHashFn: func(_ context.Context, got string) ([]string, error) {
+			if got != hash {
+				t.Fatalf("hash = %q", got)
+			}
+			return []string{"11", "0x22"}, nil
+		}}
+		rr := httptest.NewRecorder()
+		h.HandleGetInvoicesByDocumentHash(rr, requestWithURLParam(http.MethodGet, "/?format=0x", "hash", hash))
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+		}
+		var body struct {
+			InvoiceIDs []string `json:"invoiceIds"`
+		}
+		if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
 		if len(body.InvoiceIDs) != 2 || body.InvoiceIDs[0] != "0x11" || body.InvoiceIDs[1] != "0x22" {
 			t.Fatalf("invoiceIds = %#v", body.InvoiceIDs)
+		}
+	})
+
+	t.Run("unsupported format returns 400", func(t *testing.T) {
+		h := &APIHandler{}
+		rr := httptest.NewRecorder()
+		h.HandleGetInvoicesByDocumentHash(rr, requestWithURLParam(http.MethodGet, "/?format=decimal", "hash", hash))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", rr.Code)
 		}
 	})
 
