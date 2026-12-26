@@ -757,7 +757,9 @@ export async function verifyChallenge(
  * @param buyer - The Stellar address of the invoice buyer.
  * @param faceValue - The invoice face value as a decimal string (in asset units).
  * @param dueDate - Unix timestamp (seconds) when the invoice is due.
- * @param asset - The denomination asset; defaults to `"USDC"`.
+ * @param asset - The denomination asset: an asset code (e.g. `"USDC"`) or,
+ *   when picked from the pool contract's supported-asset list, the funding
+ *   asset's SAC token contract address (a `C...` strkey). Defaults to `"USDC"`.
  * @param options - Optional {@link ApiRequestOptions} (e.g. `{ signal }`
  *   from a react-query `queryFn`, or a `timeoutMs` override).
  * @returns A promise resolving to:
@@ -774,7 +776,7 @@ export async function createInvoice(
   buyer: string,
   faceValue: string,
   dueDate: number,
-  asset: AssetType = "USDC",
+  asset: string = "USDC",
   options?: ApiRequestOptions,
 ): Promise<{ invoice_id: string; transaction_hash: string; status: string }> {
   return apiFetch<{
