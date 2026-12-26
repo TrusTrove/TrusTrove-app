@@ -1,4 +1,6 @@
 import { useWalletStore } from "@/store/wallet";
+import { signTransaction } from "@stellar/freighter-api";
+import { getExpectedNetwork } from "@/lib/config";
 import { parseInvoiceResponse } from "@/lib/parsers";
 // Single source of truth for which HTTP statuses count as transient. Lives in
 // lib/retry.ts, which deliberately has no imports, so this stays one-way.
@@ -751,23 +753,40 @@ export async function verifyChallenge(
   });
 }
 
+/** Unsigned transaction returned by `POST /invoices`. */
+export interface PreparedInvoice {
+  invoice_id: string;
+  transaction: string;
+  network_passphrase: string;
+}
+
+/** Options for {@link createInvoice}. */
+export interface CreateInvoiceOptions extends ApiRequestOptions {
+  /** Optional SHA-256 document hash, signed into the transaction memo. */
+  documentHash?: string;
+}
+
 /**
- * Creates a new invoice on-chain via the API.
+ * Creates a new invoice on-chain through the issuer's wallet.
+ *
+ * The indexer prepares an unsigned transaction sourced by the signed-in
+ * issuer. The wallet signs it, and the indexer submits the signed transaction
+ * unchanged. The server never signs for the issuer.
  *
  * @param buyer - The Stellar address of the invoice buyer.
- * @param faceValue - The invoice face value as a decimal string (in asset units).
+ * @param faceValue - The invoice face value in stroops as a decimal string.
  * @param dueDate - Unix timestamp (seconds) when the invoice is due.
  * @param asset - The denomination asset; defaults to `"USDC"`.
- * @param options - Optional {@link ApiRequestOptions} (e.g. `{ signal }`
- *   from a react-query `queryFn`, or a `timeoutMs` override).
+ * @param options - Optional {@link CreateInvoiceOptions} (e.g. `{ signal }`,
+ *   `documentHash`).
  * @returns A promise resolving to:
  *   - `invoice_id` — `string` the new invoice's id.
  *   - `transaction_hash` — `string` hash of the on-chain creation transaction.
- *   - `status` — `string` initial invoice status (e.g. `"pending"`).
+ *   - `status` — `string` initial invoice status (e.g. `"SUCCESS"`).
  *
  * @example
  * ```ts
- * const res = await createInvoice(buyer, "1000.00", dueDate);
+ * const res = await createInvoice(buyer, "10000000000", dueDate);
  * ```
  */
 export async function createInvoice(
@@ -775,21 +794,41 @@ export async function createInvoice(
   faceValue: string,
   dueDate: number,
   asset: AssetType = "USDC",
-  options?: ApiRequestOptions,
+  options?: CreateInvoiceOptions,
 ): Promise<{ invoice_id: string; transaction_hash: string; status: string }> {
-  return apiFetch<{
-    invoice_id: string;
-    transaction_hash: string;
-    status: string;
-  }>("/invoices", {
-    ...options,
+  const { documentHash, ...requestOptions } = options ?? {};
+
+  const prepared = await apiFetch<PreparedInvoice>("/invoices", {
+    ...requestOptions,
     method: "POST",
     body: JSON.stringify({
       buyer,
       face_value: faceValue,
       due_date: dueDate,
       asset,
+      ...(documentHash ? { document_hash: documentHash } : {}),
     }),
+  });
+
+  const address = useWalletStore.getState().address;
+  if (!address) {
+    throw new Error("Wallet not connected");
+  }
+  const expected = getExpectedNetwork();
+  const signedXdr = await signTransaction(prepared.transaction, {
+    network: expected.freighterNetwork,
+    networkPassphrase: prepared.network_passphrase,
+    accountToSign: address,
+  });
+
+  return apiFetch<{
+    invoice_id: string;
+    transaction_hash: string;
+    status: string;
+  }>("/invoices/submit", {
+    ...requestOptions,
+    method: "POST",
+    body: JSON.stringify({ transaction: signedXdr }),
   });
 }
 

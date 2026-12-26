@@ -227,8 +227,10 @@ at all: no `funded_at`, no `funded_amount`, and no cash.
 
 - `GET /invoices` and `GET /invoices/:id` are public reads. Filter by `issuer`
   to avoid mixing another company's invoices into your reconciliation.
-- `POST /invoices` requires a JWT and creates the invoice for the authenticated
-  issuer. A JWT for one address cannot create an invoice for another issuer.
+- `POST /invoices` and `POST /invoices/submit` require a JWT and act only for
+  the authenticated issuer. The issuer wallet signs the prepared transaction;
+  the indexer never signs for a user. A JWT for one address cannot create an
+  invoice for another issuer.
 - Only the buyer can call `repay` and move USDC to the pool. The issuer cannot
   repay on the buyer's behalf. Delivery confirmation is recorded for both
   parties: in the current UI the issuer's side comes from **MARK GOODS SHIPPED**

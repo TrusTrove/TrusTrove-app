@@ -165,6 +165,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
         faceValue: faceValueStroops,
         dueDate: dueDateTimestamp,
         asset,
+        documentHash: documentFingerprint.trim(),
       });
 
       createdInvoiceId = response.invoice_id || null;

@@ -451,8 +451,13 @@ paths:
           $ref: "#/components/responses/RateLimited"
     post:
       tags: [Invoices]
-      summary: Create invoice
-      description: Creates an off-chain/indexed invoice record. Requires JWT from the SEP-10 auth flow.
+      summary: Prepare invoice creation transaction
+      description: >-
+        Validates invoice terms and returns an unsigned, simulated transaction
+        for the invoice contract's `create` entry point. The authenticated
+        issuer's wallet signs the transaction; the server never signs for the
+        user. Send the signed transaction to `POST /invoices/submit`. Requires
+        JWT from the SEP-10 auth flow.
       security:
         - bearerAuth: []
       requestBody:
@@ -467,7 +472,41 @@ paths:
                   buyer: GBUYERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
                   face_value: "10000000000"
                   due_date: 1790000000
+                  funding_asset: CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS
+                  memo_hash: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
                   document_hash: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      responses:
+        "200":
+          description: >-
+            Unsigned prepared transaction for the issuer's wallet to sign.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreparedInvoiceResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /invoices/submit:
+    post:
+      tags: [Invoices]
+      summary: Submit signed invoice creation transaction
+      description: >-
+        Submits the issuer-signed transaction returned by `POST /invoices`
+        unchanged, waits for confirmation, and stores the document hash carried
+        in the transaction memo. The server never adds a signature. Requires
+        JWT from the SEP-10 auth flow.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitInvoiceRequest"
       responses:
         "201":
           description: Invoice created
@@ -479,6 +518,10 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Transaction source or issuer does not match the authenticated issuer
+        "409":
+          description: Transaction rejected for a sequence conflict; retry with a freshly prepared transaction
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -1789,11 +1832,64 @@ components:
           description: >-
             Unix timestamp in seconds. Must be in the future and no more than
             5 years from the time the request is validated.
+        asset:
+          type: string
+          enum: [USDC, XLM]
+          description: >-
+            Asset symbol selected by the web form. Optional. `USDC` maps to
+            the SAC contract ID derived from the configured USDC asset
+            (`USDC_ISSUER` and `USDC_ASSET_CODE`); `XLM` maps to the native XLM
+            SAC. Mutually exclusive with `funding_asset`. An unsupported symbol
+            returns `400 invalid asset`.
+        funding_asset:
+          type: string
+          description: >-
+            SAC contract ID (C...) of the asset used to fund and settle the
+            invoice. Optional. Mutually exclusive with `asset`. When both are
+            omitted, the indexer defaults to the SAC contract ID derived from
+            the configured USDC asset (`USDC_ISSUER` and `USDC_ASSET_CODE`) on
+            the configured network. An invalid contract ID returns 400.
+        memo_hash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: >-
+            Optional lowercase, unprefixed 32-byte hex memo hash passed to the
+            invoice contract as `Option<BytesN<32>>`. When omitted, the
+            contract receives an empty memo (`ScVal::Void`).
         document_hash:
           type: string
           pattern: "^[0-9a-f]{64}$"
-          description: Optional lowercase, unprefixed SHA-256 hash of the invoice document. Required for Underwrite duplicate detection.
+          description: >-
+            Optional lowercase, unprefixed SHA-256 hash of the invoice document.
+            It is attached to the prepared transaction as a memo hash, so the
+            wallet signs it and `POST /invoices/submit` stores it after
+            confirmation. Required for Underwrite duplicate detection.
       required: [buyer, face_value, due_date]
+
+    PreparedInvoiceResponse:
+      type: object
+      properties:
+        invoice_id:
+          type: string
+          description: Hexadecimal BytesN<32> invoice identifier the create call will return.
+        transaction:
+          type: string
+          description: >-
+            Base64-encoded unsigned transaction envelope. Its source account is
+            the authenticated issuer, and it carries the simulated Soroban data,
+            resource fee, and auth entries. The wallet signs this envelope.
+        network_passphrase:
+          type: string
+          description: Network passphrase the wallet must use when signing.
+      required: [invoice_id, transaction, network_passphrase]
+
+    SubmitInvoiceRequest:
+      type: object
+      properties:
+        transaction:
+          type: string
+          description: Base64-encoded transaction envelope signed by the issuer wallet.
+      required: [transaction]
 
     DocumentHashMatches:
       type: object
