@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
+import { registerAuthLoginCommand } from "./commands/auth-login.js";
 import { registerCheckPoolBalanceCommand } from "./commands/check-pool-balance.js";
 import { registerPoolStatsCommand } from "./commands/pool-stats.js";
+import { registerInvoiceEventsCommand } from "./commands/invoice-events.js";
 import { registerInvoiceExportCommand } from "./commands/invoice-export.js";
 import { registerInvoiceGetCommand } from "./commands/invoice-get.js";
 import { registerListInvoicesCommand } from "./commands/list-invoices.js";
