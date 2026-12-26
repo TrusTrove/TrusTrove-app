@@ -267,7 +267,10 @@ Exchanges a signed SEP-10 challenge transaction for a JWT. No JWT required.
 
 ## POST /invoices
 
-Creates an off-chain/indexed invoice record. **Requires JWT** (`Authorization: Bearer <jwt>`).
+Prepares an unsigned invoice creation transaction for the authenticated issuer
+to sign. **Requires JWT** (`Authorization: Bearer <jwt>`). The server never
+signs on behalf of the issuer. Send the signed transaction to
+`POST /invoices/submit`.
 
 **Request body:**
 
@@ -275,7 +278,10 @@ Creates an off-chain/indexed invoice record. **Requires JWT** (`Authorization: B
 {
   "buyer": "GBUYERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   "face_value": "10000000000",
-  "due_date": 1790000000
+  "due_date": 1790000000,
+  "funding_asset": "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+  "memo_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "document_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 ```
 
@@ -290,6 +296,49 @@ Creates an off-chain/indexed invoice record. **Requires JWT** (`Authorization: B
   than 5 years (`maxDueDateHorizonSeconds`) from the time the request is
   validated. Timestamps in the past or beyond the horizon are rejected with
   `400 invalid due date`.
+- `funding_asset` — optional Stellar asset contract ID (`C...`). When omitted,
+  the indexer derives the configured USDC SAC. An invalid ID returns `400`.
+- `memo_hash` — optional 32-byte lowercase hex hash passed to the contract.
+  When omitted, the contract gets `ScVal::Void`.
+- `document_hash` — optional 32-byte lowercase hex document SHA-256 hash. It is
+  attached to the prepared transaction as a memo hash, so the wallet signs it.
+
+The prepared transaction uses the authenticated issuer as its source account
+and carries the simulated Soroban data, resource fee and source-account auth
+entries. Soroban source-account credentials mean the issuer's envelope
+signature authorizes `issuer.require_auth()`; no separate auth-entry signature
+is needed.
+
+**Response (200):**
+
+```json
+{
+  "invoice_id": "a3f8c1d27e904b6a8d5f0139c2e7ab64f0d8c3b19a6e52f7b4c0d91e8a2735bc",
+  "transaction": "AAAAAgAAA...unsigned...",
+  "network_passphrase": "Test SDF Network ; September 2015"
+}
+```
+
+Sign `transaction` with the issuer wallet, then submit it.
+
+## POST /invoices/submit
+
+Submits the issuer-signed transaction from `POST /invoices`. **Requires JWT**
+(`Authorization: Bearer <jwt>`).
+
+The server checks that the transaction is a signed `create` invocation on the
+configured invoice contract with the authenticated issuer as both transaction
+source and `issuer` argument. It submits the transaction unchanged (it never
+adds a signature), waits for confirmation, reads the invoice ID from the
+transaction result, and stores the document hash from the memo when present.
+
+**Request body:**
+
+```json
+{
+  "transaction": "AAAAAgAAA...signed..."
+}
+```
 
 **Response (201):**
 
@@ -300,6 +349,10 @@ Creates an off-chain/indexed invoice record. **Requires JWT** (`Authorization: B
   "status": "SUCCESS"
 }
 ```
+
+Returns `403` when the transaction source or issuer argument does not match
+the authenticated issuer. Returns `409` on a sequence conflict; prepare and sign
+a fresh transaction.
 
 ## GET /events
 

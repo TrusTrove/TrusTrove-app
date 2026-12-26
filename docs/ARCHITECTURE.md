@@ -49,7 +49,7 @@ TrusTrove is a decentralized trade finance platform built on the Stellar network
 - **Current Responsibilities**:
   - Connects to Stellar wallets (e.g., Freighter) for transaction signing.
   - Interacts directly with the Soroban smart contracts via [`@trusttrove/sdk`](../packages/sdk) for user-initiated on-chain operations (e.g., listing an invoice, depositing USDC to the pool, repaying an invoice).
-  - Performs off-chain requests to the Go Indexer API for user authentication and invoice creation.
+  - Performs off-chain requests to the Go Indexer API for user authentication and invoice creation. For creation, the wallet signs the transaction the indexer prepares.
   - Queries the Indexer API to fetch historical lists of invoices, liquidity pool metrics, and individual LP positions.
 
 ### Go Indexer
@@ -58,7 +58,7 @@ TrusTrove is a decentralized trade finance platform built on the Stellar network
 - **Role**: A Go web server serving two main purposes: API Routing and Blockchain Event Listening.
 - **Current Responsibilities**:
   - **API Service**: Implements SEP-10 authentication (requesting challenge tx and exchanging signed tx for JWT) and exposes REST endpoints for protocol-level stats, invoices, events, and pool data.
-  - **Transaction Operator / Relay**: Implements the `POST /invoices` endpoint. It simulates the invoice creation transaction on Soroban, constructs the transaction envelope, signs it with the Indexer server's Stellar account, submits it to Stellar, and polls for on-chain confirmation.
+  - **Invoice creation coordinator**: Implements `POST /invoices` and `POST /invoices/submit`. `POST /invoices` validates the request, builds a create transaction with the authenticated issuer as source, simulates it to get the Soroban footprint and auth entries, and returns the unsigned transaction. The issuer's wallet signs it. `POST /invoices/submit` submits that signed transaction unchanged, polls for confirmation, and stores the document hash carried in the transaction memo. The server never signs a transaction on behalf of a user address.
   - **Event Listener**: A background worker polling the Soroban RPC for contract events. It handles `InvoiceCreated`, `InvoiceListed`, `InvoiceFunded`, `InvoiceShipped`, `DeliveryConfirmed`, `InvoiceRepaid`, `InvoiceDefaulted`, `AttestationSubmitted`, and the `issuer_registered` / `buyer_registered` registration events (see `indexer/listener/handlers.go`). It decodes these events from XDR and saves/syncs them directly to the database.
   - **Database (PostgreSQL)**: Acts as a fast database cache for the blockchain events, facilitating paginated queries and aggregation calculations.
   - **Webhook dispatcher and delivery worker** (`indexer/webhook`, `indexer/webhooks`, started in `indexer/main.go`): fans indexed invoice/pool events out to external subscriber endpoints. See [`docs/webhooks.md`](./webhooks.md) for the envelope, signing, and retry semantics.
@@ -90,7 +90,16 @@ TrusTrove is a decentralized trade finance platform built on the Stellar network
 
 ## 3. Invoice Creation Request Flow
 
-Invoice creation in TrusTrove follows a hybrid pattern: the Frontend requests creation via the Indexer API (acting as a transaction relay/operator), and the Indexer handles the on-chain submission, polling, and subsequent database synchronization.
+Invoice creation uses a two-phase prepare and submit flow. The Indexer prepares an unsigned transaction whose source account is the signed-in issuer. The issuer's wallet signs it, and the Indexer relays that exact signed transaction and waits for confirmation. This lets the `issuer.require_auth()` check pass without the server signing for the user.
+
+### Design choice: prepare and submit (issue #1403)
+
+Two designs were considered:
+
+1. **Prepare and submit (chosen)**: `POST /invoices` returns an unsigned prepared transaction and `POST /invoices/submit` submits the wallet-signed transaction. This keeps one creation path for all clients, keeps validation and the invoice rate limiter centralized, and keeps the `document_hash` registration server-side.
+2. **Deprecate `POST /invoices` and call the SDK directly**: the web app would call `InvoiceClient.create` and use a separate endpoint to register the document hash. This duplicates validation and rate limiting in every client and changes all existing API consumers.
+
+Because the issuer is the transaction source account, Soroban returns source-account credentials for the `create` authorization. The issuer's signature on the transaction envelope therefore authorizes `issuer.require_auth()` and no separate auth-entry signature is needed. The server never adds a signature.
 
 ### Step-by-Step Lifecycle
 
@@ -100,17 +109,19 @@ Invoice creation in TrusTrove follows a hybrid pattern: the Frontend requests cr
    - The Indexer generates a challenge transaction and returns it. The Frontend prompts the user's wallet to sign the challenge, and sends the signed transaction to `POST /auth`.
    - The Indexer validates the signature and returns a JSON Web Token (JWT).
 
-2. **Off-Chain Request Submission**:
+2. **Prepare Request**:
    - The SME fills out the invoice details (Buyer, Face Value, Due Date) and clicks "Create Invoice".
    - The Frontend sends an authenticated `POST /invoices` request to the Indexer API with the JWT.
 
-3. **On-Chain Transaction Simulation & Relay (Indexer API)**:
-   - The Indexer API validates the payload (e.g., checking if the buyer exists and addresses are formatted properly).
-   - It builds an invocation of the `invoice_contract.create` method.
-   - The Indexer calls `simulateTransaction` via Soroban RPC to fetch resource requirements (Soroban transaction data, resource fee) and parses the generated `invoice_id` from the simulation output.
-   - It constructs the final transaction envelope, signs it with the server's private key (`h.serverKP`), and submits it to Stellar using `sendTransaction` via Soroban RPC.
-   - The Indexer polls the Soroban RPC (`getTransaction`) until the status transitions to `SUCCESS`.
-   - Once confirmed on-chain, the Indexer API returns `invoice_id`, `transaction_hash`, and transaction status to the Frontend.
+3. **Transaction Preparation, Wallet Signing, and Relay**:
+   - The Indexer API validates the payload (buyer, face value, due date, funding asset, memo hash, document hash).
+   - It reads the issuer's account sequence from Soroban RPC and builds a transaction sourced by the issuer that invokes `invoice_contract.create`.
+   - It calls `simulateTransaction` to fetch the Soroban transaction data, resource fee, auth entries, and the generated `invoice_id`. If a `document_hash` was supplied, it is attached as the transaction memo hash.
+   - `POST /invoices` returns `invoice_id`, the unsigned prepared `transaction`, and `network_passphrase`.
+   - The Frontend asks the issuer's wallet (e.g. Freighter) to sign the transaction. The wallet is the only signer.
+   - The Frontend sends the signed transaction to authenticated `POST /invoices/submit`.
+   - The Indexer checks that the transaction is a signed `create` call for the authenticated issuer on the configured invoice contract, submits it unchanged with `sendTransaction`, and polls `getTransaction` until `SUCCESS`.
+   - Once confirmed, the Indexer reads the `invoice_id` from the transaction result, stores the document hash from the memo (if present), and returns `invoice_id`, `transaction_hash`, and status.
 
 4. **Event Emission (Smart Contract)**:
    - The `invoice_contract` executes the `create` method, checking that both the issuer and buyer are registered.
@@ -148,14 +159,21 @@ sequenceDiagram
     FE->>IX_API: POST /auth (Signed Challenge Tx)
     IX_API-->>FE: JWT Token
 
-    Note over SME, FE: 2. Invoice Creation Request
+    Note over SME, FE: 2. Invoice Creation Request (prepare)
     SME->>FE: Enter invoice details & submit
-    FE->>IX_API: POST /invoices (JWT + Buyer, Face Value, Due Date)
+    FE->>IX_API: POST /invoices (JWT + terms + document_hash)
 
-    Note over IX_API, RPC: 3. Transaction Simulation & Submission
-    IX_API->>RPC: simulateTransaction (create invoice invocation)
-    RPC-->>IX_API: Simulation results, resource details & invoice_id
-    IX_API->>RPC: sendTransaction (Signed using Indexer Server Keypair)
+    Note over IX_API, RPC: 3. Transaction Preparation
+    IX_API->>RPC: getAccount(issuer) & simulateTransaction(create)
+    RPC-->>IX_API: Account sequence, Soroban data, fee, auth entries, invoice_id
+    IX_API-->>FE: Unsigned transaction (source = issuer), invoice_id, network_passphrase
+
+    Note over FE, Wallet: 4. Issuer Wallet Signing
+    FE->>Wallet: Sign prepared transaction
+    Wallet-->>FE: Signed transaction
+    FE->>IX_API: POST /invoices/submit (signed transaction)
+
+    IX_API->>RPC: sendTransaction (unchanged wallet-signed transaction)
     RPC-->>IX_API: Transaction Hash
 
     loop Poll transaction status
@@ -186,9 +204,10 @@ sequenceDiagram
 
 ## 5. Listing → Attestation Check → Funding Flow
 
-Unlike creation (relayed by the indexer), listing and funding are user-signed
-Soroban transactions submitted from the frontend via `@trusttrove/sdk` with
-Freighter. Listing is gated on the Underwrite attestation: `list_for_financing`
+Like creation (prepared by the indexer and signed by the issuer wallet),
+listing and funding are user-signed Soroban transactions submitted from the
+frontend with Freighter. Listing and funding go through `@trusttrove/sdk`
+directly. Listing is gated on the Underwrite attestation: `list_for_financing`
 fails with `VerificationRequired` until a registered, active agent's
 `AttestationSubmitted` event has been indexed. The listener fans each indexed
 event out to webhook subscribers (see [`docs/webhooks.md`](./webhooks.md)).

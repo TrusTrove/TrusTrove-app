@@ -232,13 +232,17 @@ export function useInvoiceActions() {
       faceValue,
       dueDate,
       asset,
+      documentHash,
     }: {
       buyer: string;
       faceValue: string;
       dueDate: number;
       asset?: AssetType;
+      documentHash?: string;
     }) => {
-      return createInvoice(buyer, faceValue, dueDate, asset);
+      return documentHash
+        ? createInvoice(buyer, faceValue, dueDate, asset, { documentHash })
+        : createInvoice(buyer, faceValue, dueDate, asset);
     },
     onSuccess: () => {
       invalidateInvoiceQueries(queryClient, address);
