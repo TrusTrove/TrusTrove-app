@@ -435,6 +435,95 @@ func TestHandleGetLPPosition_InvalidAddressReturns400(t *testing.T) {
 	}
 }
 
+func TestHandleGetLPPosition_ContractAddressAccepted(t *testing.T) {
+	h := readonlyTestHandler(t)
+	const contractAddress = "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS"
+	var called bool
+	h.readContractFn = func(_ context.Context, _ string, _ string, methodIn string, args []xdr.ScVal, _ *keypair.Full) (xdr.ScVal, error) {
+		called = true
+		if methodIn != "get_lp_position" {
+			t.Errorf("expected get_lp_position, got %s", methodIn)
+		}
+		if len(args) != 1 || args[0].Address == nil || args[0].Address.Type != xdr.ScAddressTypeScAddressTypeContract {
+			t.Errorf("expected one contract address argument, got %+v", args)
+		}
+		return buildLPPositionScVal(2, 300, 350, 50), nil
+	}
+
+	req := withURLParams(httptest.NewRequest(http.MethodGet, "/pool/position/"+contractAddress, nil), map[string]string{"address": contractAddress})
+	rr := httptest.NewRecorder()
+	h.HandleGetLPPosition(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for a contract LP address, got %d; body: %s", rr.Code, rr.Body.String())
+	}
+	if !called {
+		t.Error("expected the contract read to be called for an uncached address")
+	}
+	got := decodeJSON[map[string]any](t, rr.Body.Bytes())
+	if got["shares"] != "300" || got["deposit_count"].(float64) != 2 {
+		t.Errorf("unexpected position response: %+v", got)
+	}
+}
+
+func TestHandleGetLPPosition_CachesRepeatedRequests(t *testing.T) {
+	h := readonlyTestHandler(t)
+	addrKP, _ := keypair.Random()
+	address := addrKP.Address()
+
+	calls := 0
+	h.readContractFn = func(_ context.Context, _ string, _ string, _ string, _ []xdr.ScVal, _ *keypair.Full) (xdr.ScVal, error) {
+		calls++
+		return buildLPPositionScVal(7, 1234, 5678, 90), nil
+	}
+
+	var firstBody string
+	for i := 0; i < 3; i++ {
+		req := withURLParams(httptest.NewRequest(http.MethodGet, "/pool/position/"+address, nil), map[string]string{"address": address})
+		rr := httptest.NewRecorder()
+		h.HandleGetLPPosition(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("iter %d: expected 200, got %d; body: %s", i, rr.Code, rr.Body.String())
+		}
+		if i == 0 {
+			firstBody = rr.Body.String()
+		} else if rr.Body.String() != firstBody {
+			t.Errorf("iter %d: expected cached body %q, got %q", i, firstBody, rr.Body.String())
+		}
+	}
+
+	if calls != 1 {
+		t.Errorf("expected repeated requests within the TTL to make one RPC call, got %d", calls)
+	}
+}
+
+func TestHandleGetLPPosition_NoWatermarkHeaders(t *testing.T) {
+	h := readonlyTestHandler(t)
+	addrKP, _ := keypair.Random()
+	h.getIndexerWatermarkFn = func(context.Context) (*db.IndexerWatermark, error) {
+		t.Error("pool position is a live chain read and must not consult the indexer watermark")
+		return &db.IndexerWatermark{ProcessedLedger: 123}, nil
+	}
+	h.readContractFn = func(context.Context, string, string, string, []xdr.ScVal, *keypair.Full) (xdr.ScVal, error) {
+		return buildLPPositionScVal(1, 10, 11, 1), nil
+	}
+
+	address := addrKP.Address()
+	req := withURLParams(httptest.NewRequest(http.MethodGet, "/pool/position/"+address, nil), map[string]string{"address": address})
+	rr := httptest.NewRecorder()
+	h.HandleGetLPPosition(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rr.Code)
+	}
+	if got := rr.Header().Get("X-Indexer-Ledger"); got != "" {
+		t.Errorf("expected no indexer watermark header, got X-Indexer-Ledger=%q", got)
+	}
+	if got := rr.Header().Get("X-Indexer-Ledger-Closed-At"); got != "" {
+		t.Errorf("expected no watermark close-time header, got %q", got)
+	}
+}
+
 func TestHandleGetLPPosition_ReadContractErrorReturns500(t *testing.T) {
 	h := readonlyTestHandler(t)
 	addrKP, _ := keypair.Random()

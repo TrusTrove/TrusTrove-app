@@ -307,6 +307,19 @@ The poll interval (5s), batch size (50) and HTTP timeout (10s) are the defaults
 in `webhooks.DefaultWorkerConfig` and are not configurable through the
 environment.
 
+### Delivery Attempt Retention
+
+`webhook_deliveries` rows would otherwise grow without bound. Set
+`WEBHOOK_RETENTION_DAYS` (default `0`, disabled) to delete rows in a terminal
+state (`delivered` or `dead_letter`) whose last update is older than that many
+days. Rows that are still `pending` (including those scheduled for retry) and
+all webhook subscriptions are never deleted. The job runs at start-up and then
+every `WEBHOOK_RETENTION_INTERVAL` (default `24h`, minimum `1m`). Each run logs
+the number of rows deleted per status and increments the
+`webhook_delivery_retention_deleted_total{status}` Prometheus counter; the last
+run is also visible in the operator-only `GET /diagnostics` response under
+`webhook_retention`.
+
 ### Retry Logic
 
 A delivery gets **5 attempts**: the first attempt plus 4 retries with

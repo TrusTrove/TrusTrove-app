@@ -2,7 +2,6 @@ package listener
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -378,6 +377,66 @@ func (l *EventListener) handleAttestationSubmitted(ctx context.Context, tx db.Qu
 	slog.Info("Indexed event: AttestationSubmitted", "id", invoiceID, "agentID", agentID, "riskScoreBps", riskScoreBps)
 	return nil
 }
+
+// handleDeliveryEvidenceRecorded parses delivery_evidence_recorded.
+// Topic format: ["delivery_evidence_recorded", invoice_id_bytes, actor_address].
+// Value: evidence_hash (BytesN<32>).
+func (l *EventListener) handleDeliveryEvidenceRecorded(ctx context.Context, tx db.Querier, event SorobanEvent) error {
+	if len(event.Topic) < 2 {
+		return fmt.Errorf("invalid topic length for delivery evidence event")
+	}
+
+	var idVal xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal); err != nil {
+		return fmt.Errorf("parse topic invoice_id: %w", err)
+	}
+	invoiceID := xdrutil.ParseBytes(idVal)
+	if invoiceID == "" {
+		return fmt.Errorf("delivery evidence event: topic invoice_id is not bytes")
+	}
+
+	var val xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
+		return fmt.Errorf("parse delivery evidence hash: %w", err)
+	}
+	evidenceHash := xdrutil.ParseBytes(val)
+	if evidenceHash == "" {
+		return fmt.Errorf("delivery evidence event: value is not a byte hash")
+	}
+
+	if err := db.UpdateInvoiceDeliveryEvidence(ctx, tx, invoiceID, evidenceHash); err != nil {
+		return err
+	}
+
+	slog.Info("Indexed event: DeliveryEvidenceRecorded", "id", invoiceID, "evidenceHash", evidenceHash)
+	return nil
+}
+
+// handleBuyerListingAcknowledged parses buyer_listing_acknowledged.
+// Topic format: ["buyer_listing_acknowledged", invoice_id_bytes, buyer_address].
+// Value: () (void).
+func (l *EventListener) handleBuyerListingAcknowledged(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
+	if len(event.Topic) < 2 {
+		return fmt.Errorf("invalid topic length for buyer listing acknowledgement event")
+	}
+
+	var idVal xdr.ScVal
+	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal); err != nil {
+		return fmt.Errorf("parse topic invoice_id: %w", err)
+	}
+	invoiceID := xdrutil.ParseBytes(idVal)
+	if invoiceID == "" {
+		return fmt.Errorf("buyer listing acknowledgement event: topic invoice_id is not bytes")
+	}
+
+	if err := db.UpdateInvoiceBuyerAcknowledged(ctx, tx, invoiceID, ledgerClosedAt); err != nil {
+		return err
+	}
+
+	slog.Info("Indexed event: BuyerListingAcknowledged", "id", invoiceID, "acknowledgedAt", ledgerClosedAt)
+	return nil
+}
+
 func (l *EventListener) handleRegistrationEvent(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64, eventName string) error {
 	// Topic format: ["issuer_registered" / "buyer_registered", account_address]
 	if len(event.Topic) < 2 {
@@ -533,6 +592,33 @@ func parseU128Pair(val xdr.ScVal) (string, string) {
 	return primary, secondary
 }
 
+// resolveLedgerClosedAt returns the close time of the event's ledger in Unix
+// seconds. The event payload's ledgerClosedAt is preferred; when it is missing
+// or malformed a warning is logged with the event id and the close time is
+// fetched from getLedgers instead of silently stamping the indexing wall clock.
+// The wall clock is only a last resort when that lookup also fails (issue #1446).
+func (l *EventListener) resolveLedgerClosedAt(ctx context.Context, event SorobanEvent) int64 {
+	if event.LedgerClosedAt != "" {
+		if t, err := time.Parse(time.RFC3339, event.LedgerClosedAt); err == nil {
+			return t.Unix()
+		}
+	}
+	slog.Warn("Could not parse event ledgerClosedAt; looking up ledger close time",
+		"eventId", event.ID, "ledger", event.Ledger, "ledgerClosedAt", event.LedgerClosedAt)
+
+	if event.Ledger > 0 {
+		closeTime, err := l.getLedgerCloseTime(ctx, event.Ledger)
+		if err == nil && closeTime > 0 {
+			return closeTime
+		}
+		if err != nil {
+			slog.Warn("Could not look up ledger close time; falling back to current time",
+				"eventId", event.ID, "ledger", event.Ledger, "error", err)
+		}
+	}
+	return time.Now().Unix()
+}
+
 // handleEvent applies one contract event atomically. The event's state
 // change (invoice insert/update), its events_log row — which is what marks
 // the event as processed for de-duplication — and its webhook_deliveries
@@ -554,16 +640,9 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 	}
 	eventName := string(*topicVal.Sym)
 
-	// Parse ledger closed time
-	ledgerClosedAt := time.Now().Unix()
-	if event.LedgerClosedAt != "" {
-		if t, err := time.Parse(time.RFC3339, event.LedgerClosedAt); err == nil {
-			ledgerClosedAt = t.Unix()
-		}
-	}
-
-	var data map[string]interface{}
-	_ = json.Unmarshal([]byte(event.Value), &data) // Unmarshal if it's JSON, ignore if it fails
+	// Resolve the ledger close time from the event, the RPC, or as a last
+	// resort the current clock (issue #1446).
+	ledgerClosedAt := l.resolveLedgerClosedAt(ctx, event)
 
 	// handled tracks whether the event matched a known handler, so the
 	// indexed-event counter is only incremented for events this listener
@@ -597,6 +676,10 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 			err = l.handleInvoiceDefaulted(ctx, tx, event)
 		case "submit_attestation", "AttestationSubmitted":
 			err = l.handleAttestationSubmitted(ctx, tx, event, ledgerClosedAt)
+		case "record_delivery_evidence", "delivery_evidence_recorded":
+			err = l.handleDeliveryEvidenceRecorded(ctx, tx, event)
+		case "acknowledge_listing", "buyer_listing_acknowledged":
+			err = l.handleBuyerListingAcknowledged(ctx, tx, event, ledgerClosedAt)
 		case "issuer_registered", "buyer_registered":
 			// Registry contract registrations are logged (and de-duplicated)
 			// via events_log inside this transaction but have no invoice

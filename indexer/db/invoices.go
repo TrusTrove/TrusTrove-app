@@ -91,7 +91,8 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, from, 
 		SELECT
 			id, issuer, buyer, face_value, discount_bps, funded_amount, funding_asset, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		FROM invoices%s
 		ORDER BY created_at DESC, id DESC
 		LIMIT $%d
@@ -111,6 +112,7 @@ func GetInvoicesCursor(ctx context.Context, status, issuer, asset string, from, 
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+			&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
 		); err != nil {
 			return nil, "", fmt.Errorf("queries: scan invoice: %w", err)
 		}
@@ -170,7 +172,8 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 		SELECT
 			id, issuer, buyer, face_value, discount_bps, funded_amount, funding_asset, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
-			attestation_agent_id, risk_score_bps, evidence_hash, attested_at
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
 		FROM invoices%s
 		ORDER BY created_at DESC, id DESC
 		LIMIT $%d OFFSET $%d
@@ -191,6 +194,7 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+			&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
 		); err != nil {
 			return nil, 0, fmt.Errorf("queries: scan invoice: %w", err)
 		}
@@ -202,4 +206,60 @@ func GetInvoicesPageFiltered(ctx context.Context, status, issuer, asset string, 
 	}
 
 	return invoices, total, nil
+}
+
+// GetInvoicesForIssuerExport returns all invoices for a specific issuer with optional filters.
+// It is intentionally unpaginated for CSV export and orders rows deterministically.
+func GetInvoicesForIssuerExport(ctx context.Context, issuer, status, asset string) ([]*DbInvoice, error) {
+	if Pool == nil {
+		return nil, fmt.Errorf("database pool not initialized")
+	}
+	if issuer == "" {
+		return nil, fmt.Errorf("issuer is required")
+	}
+	predicates := []string{"issuer = $1"}
+	args := []any{issuer}
+	if status != "" {
+		args = append(args, status)
+		predicates = append(predicates, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if asset != "" {
+		args = append(args, asset)
+		predicates = append(predicates, fmt.Sprintf("funding_asset = $%d", len(args)))
+	}
+	query := fmt.Sprintf(`
+		SELECT
+			id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
+			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
+			delivery_evidence_hash, buyer_acknowledged_at
+		FROM invoices
+		WHERE %s
+		ORDER BY created_at DESC, id DESC
+	`, strings.Join(predicates, " AND "))
+
+	rows, err := Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("queries: export invoices: %w", err)
+	}
+	defer rows.Close()
+
+	invoices := make([]*DbInvoice, 0)
+	for rows.Next() {
+		var inv DbInvoice
+		if err := rows.Scan(
+			&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
+			&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
+			&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
+			&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,
+			&inv.DeliveryEvidenceHash, &inv.BuyerAcknowledgedAt,
+		); err != nil {
+			return nil, fmt.Errorf("queries: scan export invoice: %w", err)
+		}
+		invoices = append(invoices, &inv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queries: iterate export invoices: %w", err)
+	}
+	return invoices, nil
 }

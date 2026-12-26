@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"trusttrove/indexer/auth"
 	"trusttrove/indexer/config"
 	"trusttrove/indexer/db"
 	"trusttrove/indexer/soroban"
@@ -31,6 +32,7 @@ type APIHandler struct {
 	respCache       *TTLCache
 	listenerHealth  *ListenerHealth
 	dbHealthChecker func(context.Context) error
+	nonceStore      auth.NonceStore
 
 	// dependency-injectable storage and contract readers. Defaults are wired
 	// in NewAPIHandler so production behavior is unchanged; tests in this
@@ -64,12 +66,17 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid server seed: %w", err)
 	}
+	nonceStore := auth.NonceStore(auth.NewMemoryNonceStore())
+	if cfg.AuthNonceStore == "postgres" {
+		nonceStore = auth.NewPostgresNonceStore(db.Pool)
+	}
 	h := &APIHandler{
 		cfg:             cfg,
 		serverKP:        kp,
 		respCache:       NewTTLCache(),
 		listenerHealth:  NewListenerHealth(time.Duration(cfg.IndexerPollIntervalMs) * time.Millisecond),
 		dbHealthChecker: defaultDBHealthChecker,
+		nonceStore:      nonceStore,
 		getInvoiceByIDFn: func(ctx context.Context, id string) (*db.DbInvoice, error) {
 			return db.GetInvoiceByID(ctx, db.Pool, id)
 		},
