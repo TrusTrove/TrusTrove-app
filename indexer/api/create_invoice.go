@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -21,15 +22,9 @@ import (
 	"github.com/stellar/go-stellar-sdk/xdr"
 )
 
-// maxPollAttempts bounds how long HandleCreateInvoice waits for a submitted
+// maxPollAttempts bounds how long HandleSubmitInvoice waits for a submitted
 // transaction to reach a terminal state before giving up.
 const maxPollAttempts = 30
-
-// maxSequenceAttempts bounds how many times a create-invoice transaction is
-// built and submitted when the network rejects it for a sequence reason. The
-// first attempt plus one retry after refreshing the sequence is enough to
-// recover from a stale cached sequence (issue #940).
-const maxSequenceAttempts = 2
 
 // maxFaceValueDigits caps the length of the decimal face_value string accepted
 // by validateCreateInvoiceRequest before it is parsed with big.Int. The u128
@@ -56,6 +51,20 @@ type createInvoiceRequest struct {
 	MemoHash     string `json:"memo_hash,omitempty"`
 }
 
+// submitInvoiceRequest is the JSON body accepted by POST /invoices/submit.
+type submitInvoiceRequest struct {
+	Transaction string `json:"transaction"`
+}
+
+// preparedInvoiceResponse is returned by POST /invoices. The transaction is
+// unsigned and uses the authenticated issuer as its source account. The wallet
+// signs it and sends it back to POST /invoices/submit.
+type preparedInvoiceResponse struct {
+	InvoiceID         string `json:"invoice_id"`
+	Transaction       string `json:"transaction"`
+	NetworkPassphrase string `json:"network_passphrase"`
+}
+
 var documentHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // createInvoiceParams holds the validated contract arguments derived from a
@@ -67,11 +76,13 @@ type createInvoiceParams struct {
 	DueDate      uint64
 	FundingAsset string
 	MemoHash     string
+	DocumentHash string
 }
 
-// HandleCreateInvoice serves POST /invoices (protected). It is an orchestration
-// of three steps: validate the request, build and sign the on-chain
-// transaction, then submit it and wait for confirmation.
+// HandleCreateInvoice serves POST /invoices (protected). It validates the
+// request and returns an unsigned, simulated create transaction for the
+// authenticated issuer to sign. It never signs on behalf of the issuer and
+// never submits the transaction.
 func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request) {
 	var body createInvoiceRequest
 	if !decodeJSONBody(w, r, &body, maxCreateInvoiceBodyBytes) {
@@ -99,19 +110,67 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	hash, invoiceID, err := h.submitCreateInvoiceTx(r.Context(), params)
+	txXDR, invoiceID, err := h.prepareCreateInvoiceTx(r.Context(), params)
 	if err != nil {
 		writeHTTPError(w, r, err)
 		return
 	}
 
-	status, err := h.awaitTransaction(r.Context(), hash)
+	writeJSON(w, http.StatusOK, preparedInvoiceResponse{
+		InvoiceID:         invoiceID,
+		Transaction:       txXDR,
+		NetworkPassphrase: h.cfg.NetworkPassphrase,
+	})
+}
+
+// HandleSubmitInvoice serves POST /invoices/submit (protected). It accepts a
+// transaction the issuer's wallet signed, checks that it is a create call for
+// the authenticated issuer on the configured invoice contract, submits it
+// unchanged, waits for confirmation, and stores the document hash carried in
+// the transaction memo.
+func (h *APIHandler) HandleSubmitInvoice(w http.ResponseWriter, r *http.Request) {
+	var body submitInvoiceRequest
+	if !decodeJSONBody(w, r, &body, maxSubmitInvoiceBodyBytes) {
+		return
+	}
+
+	issuer, ok := GetUserAddress(r.Context())
+	if !ok || issuer == "" {
+		writeHTTPError(w, r, httpErrorf(http.StatusUnauthorized, "Unauthorized: user address missing from context"))
+		return
+	}
+	if body.Transaction == "" {
+		writeHTTPError(w, r, httpErrorf(http.StatusBadRequest, "missing transaction"))
+		return
+	}
+
+	documentHash, err := validateCreateInvoiceSubmission(body.Transaction, h.cfg.InvoiceContractID, issuer)
 	if err != nil {
 		writeHTTPError(w, r, err)
 		return
 	}
-	if body.DocumentHash != "" {
-		if err := h.storeInvoiceDocumentHashFn(r.Context(), invoiceID, body.DocumentHash); err != nil {
+
+	submitResp, err := h.sendTransaction(r.Context(), body.Transaction)
+	if err != nil {
+		writeHTTPError(w, r, err)
+		return
+	}
+	if submitResp.Status == "ERROR" {
+		if isSequenceError(submitResp.Error) {
+			writeHTTPError(w, r, httpErrorf(http.StatusConflict, "transaction rejected due to a sequence conflict; please retry"))
+			return
+		}
+		writeHTTPError(w, r, httpErrorf(http.StatusBadRequest, "transaction submission rejected: %s", submitResp.Error))
+		return
+	}
+
+	status, invoiceID, err := h.awaitTransaction(r.Context(), submitResp.Hash)
+	if err != nil {
+		writeHTTPError(w, r, err)
+		return
+	}
+	if documentHash != "" {
+		if err := h.storeInvoiceDocumentHashFn(r.Context(), invoiceID, documentHash); err != nil {
 			internalError(w, r, "failed to store invoice document hash", err)
 			return
 		}
@@ -119,9 +178,71 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 
 	writeJSON(w, http.StatusCreated, map[string]string{
 		"invoice_id":       invoiceID,
-		"transaction_hash": hash,
+		"transaction_hash": submitResp.Hash,
 		"status":           status,
 	})
+}
+
+// validateCreateInvoiceSubmission checks that a signed transaction is a single
+// create invocation on contractID whose source account and issuer argument are
+// the authenticated issuer. It returns the document hash carried in the
+// transaction memo, if one is present.
+func validateCreateInvoiceSubmission(txXDR, contractID, issuer string) (string, error) {
+	genericTx, err := txnbuild.TransactionFromXDR(txXDR)
+	if err != nil {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: must be a base64 transaction envelope")
+	}
+	tx, ok := genericTx.Transaction()
+	if !ok {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: must be a regular transaction envelope")
+	}
+	if len(tx.Signatures()) == 0 {
+		return "", httpErrorf(http.StatusBadRequest, "transaction is not signed")
+	}
+	if tx.SourceAccount().AccountID != issuer {
+		return "", httpErrorf(http.StatusForbidden, "transaction source does not match authenticated issuer")
+	}
+
+	ops := tx.Operations()
+	if len(ops) != 1 {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: expected exactly one operation")
+	}
+	invoke, ok := ops[0].(*txnbuild.InvokeHostFunction)
+	if !ok {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: expected an invoke host function operation")
+	}
+	if invoke.SourceAccount != "" && invoke.SourceAccount != issuer {
+		return "", httpErrorf(http.StatusForbidden, "operation source does not match authenticated issuer")
+	}
+	invokeContract := invoke.HostFunction.InvokeContract
+	if invoke.HostFunction.Type != xdr.HostFunctionTypeHostFunctionTypeInvokeContract || invokeContract == nil {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: expected an invoke contract operation")
+	}
+	if invokeContract.ContractAddress.ContractId == nil {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: missing contract address")
+	}
+	gotContract, err := strkey.Encode(strkey.VersionByteContract, invokeContract.ContractAddress.ContractId[:])
+	if err != nil || gotContract != contractID {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: unexpected contract")
+	}
+	if string(invokeContract.FunctionName) != "create" {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: expected create invocation")
+	}
+	if len(invokeContract.Args) == 0 || invokeContract.Args[0].Type != xdr.ScValTypeScvAddress ||
+		invokeContract.Args[0].Address == nil || invokeContract.Args[0].Address.AccountId == nil ||
+		invokeContract.Args[0].Address.AccountId.Ed25519 == nil {
+		return "", httpErrorf(http.StatusBadRequest, "invalid transaction: missing issuer argument")
+	}
+	gotIssuer, err := strkey.Encode(strkey.VersionByteAccountID, invokeContract.Args[0].Address.AccountId.Ed25519[:])
+	if err != nil || gotIssuer != issuer {
+		return "", httpErrorf(http.StatusForbidden, "invoice issuer does not match authenticated issuer")
+	}
+
+	documentHash := ""
+	if memo, ok := tx.Memo().(txnbuild.MemoHash); ok {
+		documentHash = hex.EncodeToString(memo[:])
+	}
+	return documentHash, nil
 }
 
 // validateCreateInvoiceRequest checks that the caller is authenticated and that
@@ -184,6 +305,7 @@ func validateCreateInvoiceRequest(ctx context.Context, body createInvoiceRequest
 		DueDate:      dueDate,
 		FundingAsset: fundingAsset,
 		MemoHash:     body.MemoHash,
+		DocumentHash: body.DocumentHash,
 	}, nil
 }
 
@@ -217,18 +339,24 @@ func validateDueDate(dueDate int64) (uint64, error) {
 	return uint64(dueDate), nil
 }
 
-// buildCreateInvoiceTx assembles the invoke-host-function transaction using the
-// supplied server-account sequence, simulates it to obtain the Soroban resource
-// footprint and the generated invoice ID, and returns the signed envelope.
-func (h *APIHandler) buildCreateInvoiceTx(ctx context.Context, params *createInvoiceParams, seq int64) (signedTx string, invoiceID string, err error) {
+// prepareCreateInvoiceTx builds a create-invoice transaction with the issuer as
+// its source account, simulates it, attaches the simulated Soroban data, fee
+// and auth entries, and returns the unsigned envelope. The issuer's wallet
+// signs the envelope; the server never signs it.
+func (h *APIHandler) prepareCreateInvoiceTx(ctx context.Context, params *createInvoiceParams) (txXDR string, invoiceID string, err error) {
 	op, err := buildCreateInvoiceOp(h.cfg.InvoiceContractID, params)
 	if err != nil {
 		return "", "", err
 	}
 
-	tx, err := txnbuild.NewTransaction(txnbuild.TransactionParams{
+	seq, err := h.fetchAccountSequence(ctx, params.Issuer)
+	if err != nil {
+		return "", "", err
+	}
+
+	txParams := txnbuild.TransactionParams{
 		SourceAccount: &txnbuild.SimpleAccount{
-			AccountID: h.serverKP.Address(),
+			AccountID: params.Issuer,
 			Sequence:  seq,
 		},
 		IncrementSequenceNum: true,
@@ -237,7 +365,18 @@ func (h *APIHandler) buildCreateInvoiceTx(ctx context.Context, params *createInv
 			TimeBounds: txnbuild.NewTimebounds(0, time.Now().Add(1*time.Hour).Unix()),
 		},
 		Operations: []txnbuild.Operation{op},
-	})
+	}
+	if params.DocumentHash != "" {
+		raw, decodeErr := hex.DecodeString(params.DocumentHash)
+		if decodeErr != nil || len(raw) != 32 {
+			return "", "", httpErrorf(http.StatusBadRequest, "invalid document_hash: must be 32 bytes of lowercase hexadecimal")
+		}
+		var memo txnbuild.MemoHash
+		copy(memo[:], raw)
+		txParams.Memo = memo
+	}
+
+	tx, err := txnbuild.NewTransaction(txParams)
 	if err != nil {
 		return "", "", httpErrorf(http.StatusInternalServerError, "failed to construct transaction")
 	}
@@ -252,23 +391,22 @@ func (h *APIHandler) buildCreateInvoiceTx(ctx context.Context, params *createInv
 		return "", "", err
 	}
 
-	signedTx, err = h.signCreateInvoiceTx(tx, txBase64, simResp)
+	preparedXDR, err := attachSimulationToUnsignedTx(tx, txBase64, simResp)
 	if err != nil {
 		return "", "", err
 	}
-
-	return signedTx, invoiceID, nil
+	return preparedXDR, invoiceID, nil
 }
 
-// fetchServerSequence reads the current sequence number of the server account
-// from Soroban RPC.
-func (h *APIHandler) fetchServerSequence(ctx context.Context) (int64, error) {
+// fetchAccountSequence reads the current sequence number of address from
+// Soroban RPC.
+func (h *APIHandler) fetchAccountSequence(ctx context.Context, address string) (int64, error) {
 	var accResp soroban.GetAccountResponse
-	if err := soroban.CallSorobanRPC(ctx, h.cfg.SorobanRPCURL, "getAccount", map[string]string{"address": h.serverKP.Address()}, &accResp); err != nil {
+	if err := soroban.CallSorobanRPC(ctx, h.cfg.SorobanRPCURL, "getAccount", map[string]string{"address": address}, &accResp); err != nil {
 		// err may embed the full RPC URL (and any API key in it); log it and
 		// return a client-safe message instead of interpolating it (issue #921).
-		slog.ErrorContext(ctx, "failed to fetch server account", "error", err)
-		return 0, httpErrorf(http.StatusInternalServerError, "failed to fetch server account")
+		slog.ErrorContext(ctx, "failed to fetch issuer account", "error", err)
+		return 0, httpErrorf(http.StatusInternalServerError, "failed to fetch issuer account")
 	}
 
 	seq, err := strconv.ParseInt(accResp.Sequence, 10, 64)
@@ -350,13 +488,16 @@ func (h *APIHandler) simulateCreateInvoiceTx(ctx context.Context, txBase64 strin
 	return &simResp, invoiceID, nil
 }
 
-// signCreateInvoiceTx grafts the simulated Soroban transaction data and
-// resource fee onto the envelope, then signs it with the server keypair.
-func (h *APIHandler) signCreateInvoiceTx(tx *txnbuild.Transaction, txBase64 string, simResp *soroban.SimulateResponse) (string, error) {
-	// Read and modify the envelope for Soroban Data and Fee
+// attachSimulationToUnsignedTx grafts the simulated Soroban transaction data,
+// resource fee and auth entries onto the envelope. It deliberately does not
+// sign the transaction, so the issuer's wallet is the only signer.
+func attachSimulationToUnsignedTx(tx *txnbuild.Transaction, txBase64 string, simResp *soroban.SimulateResponse) (string, error) {
 	var env xdr.TransactionEnvelope
 	if err := xdr.SafeUnmarshalBase64(txBase64, &env); err != nil {
 		return "", httpErrorf(http.StatusInternalServerError, "failed to unmarshal tx envelope")
+	}
+	if env.V1 == nil || len(env.V1.Tx.Operations) != 1 || env.V1.Tx.Operations[0].Body.InvokeHostFunctionOp == nil {
+		return "", httpErrorf(http.StatusInternalServerError, "invalid transaction envelope")
 	}
 
 	var txData xdr.SorobanTransactionData
@@ -373,34 +514,20 @@ func (h *APIHandler) signCreateInvoiceTx(tx *txnbuild.Transaction, txBase64 stri
 	}
 	env.V1.Tx.Fee = xdr.Uint32(tx.BaseFee() + resFee)
 
-	// Marshal env back to base64
+	invokeOp := env.V1.Tx.Operations[0].Body.InvokeHostFunctionOp
+	for _, authXDR := range simResp.Auth {
+		var entry xdr.SorobanAuthorizationEntry
+		if err := xdr.SafeUnmarshalBase64(authXDR, &entry); err != nil {
+			return "", httpErrorf(http.StatusInternalServerError, "failed to unmarshal simulation auth entry")
+		}
+		invokeOp.Auth = append(invokeOp.Auth, entry)
+	}
+
 	envBytes, err := env.MarshalBinary()
 	if err != nil {
-		return "", httpErrorf(http.StatusInternalServerError, "failed to marshal modified envelope")
+		return "", httpErrorf(http.StatusInternalServerError, "failed to marshal prepared envelope")
 	}
-	envBase64 := base64.StdEncoding.EncodeToString(envBytes)
-
-	// Parse back as a Transaction to sign
-	genericTx, err := txnbuild.TransactionFromXDR(envBase64)
-	if err != nil {
-		return "", httpErrorf(http.StatusInternalServerError, "failed to parse modified transaction envelope")
-	}
-	assembled, ok := genericTx.Transaction()
-	if !ok {
-		return "", httpErrorf(http.StatusInternalServerError, "invalid transaction envelope")
-	}
-
-	assembled, err = assembled.Sign(h.cfg.NetworkPassphrase, h.serverKP)
-	if err != nil {
-		return "", httpErrorf(http.StatusInternalServerError, "failed to sign transaction")
-	}
-
-	signedBase64, err := assembled.Base64()
-	if err != nil {
-		return "", httpErrorf(http.StatusInternalServerError, "failed to encode signed transaction")
-	}
-
-	return signedBase64, nil
+	return base64.StdEncoding.EncodeToString(envBytes), nil
 }
 
 // submitTransactionResponse is the subset of the sendTransaction result the
@@ -421,55 +548,6 @@ func isSequenceError(msg string) bool {
 		strings.Contains(lower, "badseq")
 }
 
-// submitCreateInvoiceTx builds, signs and submits a create-invoice transaction
-// for the shared server account. Build and submission are serialized by
-// submitMu so concurrent requests are assigned distinct sequence numbers and
-// reach the network in sequence order. If the network rejects the transaction
-// for a sequence reason, the cached sequence is refreshed and the transaction
-// is rebuilt and retried once.
-func (h *APIHandler) submitCreateInvoiceTx(ctx context.Context, params *createInvoiceParams) (hash string, invoiceID string, err error) {
-	h.submitMu.Lock()
-	defer h.submitMu.Unlock()
-
-	for attempt := 0; attempt < maxSequenceAttempts; attempt++ {
-		seq, err := h.seqMgr.next(ctx, h.fetchServerSequence)
-		if err != nil {
-			return "", "", err
-		}
-
-		signedTx, id, err := h.buildCreateInvoiceTx(ctx, params, seq)
-		if err != nil {
-			// The allocated sequence was never consumed; force a re-sync so it
-			// cannot leave a gap in the account's sequence.
-			h.seqMgr.invalidate()
-			return "", "", err
-		}
-
-		submitResp, err := h.sendTransaction(ctx, signedTx)
-		if err != nil {
-			h.seqMgr.invalidate()
-			return "", "", err
-		}
-
-		if submitResp.Status != "ERROR" {
-			return submitResp.Hash, id, nil
-		}
-
-		h.seqMgr.invalidate()
-		if isSequenceError(submitResp.Error) {
-			if attempt < maxSequenceAttempts-1 {
-				slog.WarnContext(ctx, "retrying invoice submission after sequence rejection", "error", submitResp.Error)
-				continue
-			}
-			return "", "", httpErrorf(http.StatusConflict, "transaction rejected due to a sequence conflict; please retry")
-		}
-
-		return "", "", httpErrorf(http.StatusInternalServerError, "transaction submission rejected: %s", submitResp.Error)
-	}
-
-	return "", "", httpErrorf(http.StatusConflict, "transaction rejected due to a sequence conflict; please retry")
-}
-
 // sendTransaction submits signedTx to the network without waiting for the
 // transaction to be confirmed.
 func (h *APIHandler) sendTransaction(ctx context.Context, signedTx string) (*submitTransactionResponse, error) {
@@ -484,12 +562,14 @@ func (h *APIHandler) sendTransaction(ctx context.Context, signedTx string) (*sub
 }
 
 // awaitTransaction polls getTransaction for hash until it succeeds, fails, or
-// the attempt budget / request context runs out.
-func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string, error) {
+// the attempt budget / request context runs out. On success it returns the
+// invoice ID from the Soroban return value in the transaction metadata.
+func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string, string, error) {
 	type getTransactionResult struct {
-		Hash   string `json:"hash"`
-		Status string `json:"status"`
-		Error  string `json:"error"`
+		Hash          string `json:"hash"`
+		Status        string `json:"status"`
+		Error         string `json:"error"`
+		ResultMetaXdr string `json:"resultMetaXdr"`
 	}
 
 	var txResult getTransactionResult
@@ -500,29 +580,58 @@ func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string,
 			// err may embed the full RPC URL (and any API key in it); log it and
 			// return a client-safe message instead of interpolating it (issue #921).
 			slog.ErrorContext(ctx, "failed to poll transaction", "error", err)
-			return "", httpErrorf(http.StatusInternalServerError, "failed to poll transaction")
+			return "", "", httpErrorf(http.StatusInternalServerError, "failed to poll transaction")
 		}
 
 		if txResult.Status == "SUCCESS" {
-			return txResult.Status, nil
+			invoiceID, err := parseInvoiceIDFromMeta(txResult.ResultMetaXdr)
+			if err != nil {
+				slog.ErrorContext(ctx, "failed to parse invoice id from transaction metadata", "error", err)
+				return "", "", httpErrorf(http.StatusInternalServerError, "failed to parse invoice id from transaction result")
+			}
+			return txResult.Status, invoiceID, nil
 		}
 
 		if txResult.Status == "FAILED" {
 			if txResult.Error != "" {
-				return "", httpErrorf(http.StatusInternalServerError, "transaction failed on-chain: %s", txResult.Error)
+				return "", "", httpErrorf(http.StatusInternalServerError, "transaction failed on-chain: %s", txResult.Error)
 			}
-			return "", httpErrorf(http.StatusInternalServerError, "transaction failed on-chain")
+			return "", "", httpErrorf(http.StatusInternalServerError, "transaction failed on-chain")
 		}
 
 		pollAttempts++
 		if pollAttempts >= maxPollAttempts {
-			return "", httpErrorf(http.StatusGatewayTimeout, "transaction confirmation timed out after %d attempts: %s", maxPollAttempts, hash)
+			return "", "", httpErrorf(http.StatusGatewayTimeout, "transaction confirmation timed out after %d attempts: %s", maxPollAttempts, hash)
 		}
 
 		select {
 		case <-ctx.Done():
-			return "", httpErrorf(http.StatusGatewayTimeout, "request cancelled: %s", ctx.Err().Error())
+			return "", "", httpErrorf(http.StatusGatewayTimeout, "request cancelled: %s", ctx.Err().Error())
 		case <-time.After(createInvoicePollDelay):
 		}
 	}
+}
+
+// parseInvoiceIDFromMeta extracts the create call's BytesN<32> return value
+// from a base64 getTransaction resultMetaXdr.
+func parseInvoiceIDFromMeta(metaXDR string) (string, error) {
+	if metaXDR == "" {
+		return "", errors.New("missing transaction metadata")
+	}
+	var meta xdr.TransactionMeta
+	if err := xdr.SafeUnmarshalBase64(metaXDR, &meta); err != nil {
+		return "", err
+	}
+	var val *xdr.ScVal
+	switch {
+	case meta.V3 != nil && meta.V3.SorobanMeta != nil:
+		returnValue := meta.V3.SorobanMeta.ReturnValue
+		val = &returnValue
+	case meta.V4 != nil && meta.V4.SorobanMeta != nil:
+		val = meta.V4.SorobanMeta.ReturnValue
+	}
+	if val == nil || val.Bytes == nil {
+		return "", errors.New("transaction metadata has no return value")
+	}
+	return hex.EncodeToString(*val.Bytes), nil
 }
