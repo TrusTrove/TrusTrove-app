@@ -797,9 +797,6 @@ export async function createInvoice(
   options?: CreateInvoiceOptions,
 ): Promise<{ invoice_id: string; transaction_hash: string; status: string }> {
   const { documentHash, ...requestOptions } = options ?? {};
-  // Keep the parameter for existing callers; the indexer defaults an omitted
-  // funding asset to the configured USDC SAC.
-  void asset;
 
   const prepared = await apiFetch<PreparedInvoice>("/invoices", {
     ...requestOptions,
@@ -808,6 +805,7 @@ export async function createInvoice(
       buyer,
       face_value: faceValue,
       due_date: dueDate,
+      asset,
       ...(documentHash ? { document_hash: documentHash } : {}),
     }),
   });

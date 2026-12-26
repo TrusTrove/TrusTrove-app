@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"trusttrove/indexer/soroban"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/strkey"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 	"github.com/stellar/go-stellar-sdk/xdr"
 )
@@ -131,6 +133,166 @@ func sourceAccountAuthEntry(t *testing.T, contractID string) string {
 		t.Fatalf("marshal auth entry: %v", err)
 	}
 	return base64.StdEncoding.EncodeToString(raw)
+}
+
+// TestHandleCreateInvoice_WebFormBodyIsAccepted posts the exact JSON body that
+// apps/web/lib/api.ts createInvoice builds and checks that the indexer accepts
+// it and uses the USDC SAC funding asset.
+func TestHandleCreateInvoice_WebFormBodyIsAccepted(t *testing.T) {
+	h := newTestHandler(t)
+	h.cfg.InvoiceContractID = testInvoiceContractID
+
+	issuer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate issuer keypair: %v", err)
+	}
+	buyer, err := keypair.Random()
+	if err != nil {
+		t.Fatalf("generate buyer keypair: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request soroban.JsonRpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch request.Method {
+		case "getAccount":
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"result":{"id":%q,"sequence":"41"}}`, issuer.Address())))
+		case "simulateTransaction":
+			_, _ = w.Write([]byte(simulationResponse(t, nil)))
+		default:
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"method not found"}}`))
+		}
+	}))
+	defer server.Close()
+	h.cfg.SorobanRPCURL = server.URL
+
+	dueDate := time.Now().Add(24 * time.Hour).Unix()
+	// Keep this JSON literal identical to the body constructed by
+	// createInvoice in apps/web/lib/api.ts.
+	body := `{"buyer":"` + buyer.Address() + `","face_value":"1000000000","due_date":` + fmt.Sprintf("%d", dueDate) + `,"asset":"USDC","document_hash":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}`
+	req := httptest.NewRequest(http.MethodPost, "/invoices", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(WithUserAddress(req.Context(), issuer.Address()))
+	recorder := httptest.NewRecorder()
+	h.HandleCreateInvoice(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("got status %d, want %d; body: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	var prepared preparedInvoiceResponse
+	if err := json.NewDecoder(recorder.Body).Decode(&prepared); err != nil {
+		t.Fatalf("decode prepared response: %v", err)
+	}
+
+	var env xdr.TransactionEnvelope
+	if err := xdr.SafeUnmarshalBase64(prepared.Transaction, &env); err != nil {
+		t.Fatalf("unmarshal prepared transaction: %v", err)
+	}
+	args := env.V1.Tx.Operations[0].Body.InvokeHostFunctionOp.HostFunction.InvokeContract.Args
+	wantAsset, err := h.defaultUSDCAssetContractID()
+	if err != nil {
+		t.Fatalf("derive default USDC SAC: %v", err)
+	}
+	wantAddress, err := soroban.ParseAddressToScAddress(wantAsset)
+	if err != nil {
+		t.Fatalf("parse expected USDC contract ID: %v", err)
+	}
+	if args[4].Type != xdr.ScValTypeScvAddress || args[4].Address == nil || args[4].Address.ContractId == nil {
+		t.Fatalf("funding asset arg is not an address: %+v", args[4])
+	}
+	if *args[4].Address.ContractId != *wantAddress.ContractId {
+		t.Errorf("funding asset arg does not match configured USDC SAC")
+	}
+}
+
+func TestHandleCreateInvoice_AssetMappingAndUnknownAsset(t *testing.T) {
+	h := newTestHandler(t)
+	h.cfg.InvoiceContractID = testInvoiceContractID
+
+	wantUSDC, err := h.defaultUSDCAssetContractID()
+	if err != nil {
+		t.Fatalf("derive USDC SAC: %v", err)
+	}
+	nativeContractID, err := xdr.MustNewNativeAsset().ContractID(testNetworkPassphrase)
+	if err != nil {
+		t.Fatalf("derive native XLM SAC: %v", err)
+	}
+	wantXLM, err := strkey.Encode(strkey.VersionByteContract, nativeContractID[:])
+	if err != nil {
+		t.Fatalf("encode native XLM SAC: %v", err)
+	}
+
+	for _, asset := range []string{"USDC", "usdc"} {
+		got, err := h.resolveFundingAsset(createInvoiceRequest{Asset: asset})
+		if err != nil {
+			t.Fatalf("resolve %q: %v", asset, err)
+		}
+		if got != wantUSDC {
+			t.Errorf("asset %q: got %q, want USDC SAC %q", asset, got, wantUSDC)
+		}
+	}
+	got, err := h.resolveFundingAsset(createInvoiceRequest{Asset: "XLM"})
+	if err != nil {
+		t.Fatalf("resolve XLM: %v", err)
+	}
+	if got != wantXLM {
+		t.Errorf("asset XLM: got %q, want native SAC %q", got, wantXLM)
+	}
+
+	_, err = h.resolveFundingAsset(createInvoiceRequest{Asset: "EUR"})
+	if err == nil {
+		t.Fatal("expected unknown asset to be rejected")
+	}
+	var he *httpError
+	if !errors.As(err, &he) || he.Status() != http.StatusBadRequest {
+		t.Fatalf("unknown asset: expected 400 *httpError, got %T (%v)", err, err)
+	}
+	if he.Error() != `invalid asset: unsupported asset "EUR" (supported: USDC, XLM)` {
+		t.Errorf("unknown asset message: got %q", he.Error())
+	}
+
+	if _, err := h.resolveFundingAsset(createInvoiceRequest{Asset: "USDC", FundingAsset: validFundingAsset}); err == nil {
+		t.Fatal("expected asset and funding_asset together to be rejected")
+	}
+
+	var rpcCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rpcCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"should not be called"}}`))
+	}))
+	defer server.Close()
+	h.cfg.SorobanRPCURL = server.URL
+
+	issuer, _ := keypair.Random()
+	buyer, _ := keypair.Random()
+	body := `{"buyer":"` + buyer.Address() + `","face_value":"1000","due_date":` + fmt.Sprintf("%d", time.Now().Add(24*time.Hour).Unix()) + `,"asset":"EUR"}`
+	req := httptest.NewRequest(http.MethodPost, "/invoices", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(WithUserAddress(req.Context(), issuer.Address()))
+	recorder := httptest.NewRecorder()
+	h.HandleCreateInvoice(recorder, req)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("unknown asset status %d, want 400; body: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "invalid asset: unsupported asset") {
+		t.Fatalf("unknown asset body: %s", recorder.Body.String())
+	}
+	if rpcCalls != 0 {
+		t.Errorf("RPC called %d times for unknown asset, want 0", rpcCalls)
+	}
+
+	unauthReq := httptest.NewRequest(http.MethodPost, "/invoices", strings.NewReader(body))
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthRec := httptest.NewRecorder()
+	h.HandleCreateInvoice(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated unknown asset status %d, want 401; body: %s", unauthRec.Code, unauthRec.Body.String())
+	}
 }
 
 func TestHandleCreateInvoice_InvalidFundingAssetAndMemoHash(t *testing.T) {

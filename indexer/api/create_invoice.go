@@ -47,6 +47,7 @@ type createInvoiceRequest struct {
 	FaceValue    string `json:"face_value"`
 	DueDate      int64  `json:"due_date"`
 	DocumentHash string `json:"document_hash,omitempty"`
+	Asset        string `json:"asset,omitempty"`
 	FundingAsset string `json:"funding_asset,omitempty"`
 	MemoHash     string `json:"memo_hash,omitempty"`
 }
@@ -89,22 +90,27 @@ func (h *APIHandler) HandleCreateInvoice(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	defaultFundingAsset := ""
-	if body.FundingAsset == "" {
-		// Resolve the configured USDC SAC only when the caller omitted the
-		// field, and only after the request has an authenticated issuer so a
-		// bad server config cannot mask a 401 response.
-		if _, ok := GetUserAddress(r.Context()); ok {
-			var err error
-			defaultFundingAsset, err = h.defaultUSDCAssetContractID()
-			if err != nil {
-				internalError(w, r, "failed to resolve default funding asset", err)
-				return
-			}
-		}
+	if _, ok := GetUserAddress(r.Context()); !ok {
+		// Let validateCreateInvoiceRequest return the standard 401 before any
+		// funding-asset resolution runs, so bad server config or an invalid
+		// asset cannot mask a missing authenticated issuer.
+		_, err := validateCreateInvoiceRequest(r.Context(), body, "")
+		writeHTTPError(w, r, err)
+		return
 	}
 
-	params, err := validateCreateInvoiceRequest(r.Context(), body, defaultFundingAsset)
+	fundingAsset, err := h.resolveFundingAsset(body)
+	if err != nil {
+		var he *httpError
+		if errors.As(err, &he) {
+			writeHTTPError(w, r, err)
+		} else {
+			internalError(w, r, "failed to resolve funding asset", err)
+		}
+		return
+	}
+
+	params, err := validateCreateInvoiceRequest(r.Context(), body, fundingAsset)
 	if err != nil {
 		writeHTTPError(w, r, err)
 		return
@@ -309,9 +315,43 @@ func validateCreateInvoiceRequest(ctx context.Context, body createInvoiceRequest
 	}, nil
 }
 
+// resolveFundingAsset turns the request's asset field into a funding-asset
+// contract ID. It accepts either the web form's asset symbol (USDC or XLM) or
+// an explicit funding_asset contract ID, and defaults an omitted field to the
+// configured USDC SAC.
+func (h *APIHandler) resolveFundingAsset(body createInvoiceRequest) (string, error) {
+	if body.Asset != "" && body.FundingAsset != "" {
+		return "", httpErrorf(http.StatusBadRequest, "invalid asset: specify either asset or funding_asset, not both")
+	}
+	if body.Asset != "" {
+		return h.fundingAssetForSymbol(body.Asset)
+	}
+	if body.FundingAsset != "" {
+		return body.FundingAsset, nil
+	}
+	return h.defaultUSDCAssetContractID()
+}
+
+// fundingAssetForSymbol maps an asset symbol to its Stellar Asset Contract ID.
+// Unknown symbols return a clear 400 instead of reaching the contract call.
+func (h *APIHandler) fundingAssetForSymbol(symbol string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(symbol)) {
+	case "USDC":
+		return h.defaultUSDCAssetContractID()
+	case "XLM":
+		contractID, err := xdr.MustNewNativeAsset().ContractID(h.cfg.NetworkPassphrase)
+		if err != nil {
+			return "", err
+		}
+		return strkey.Encode(strkey.VersionByteContract, contractID[:])
+	default:
+		return "", httpErrorf(http.StatusBadRequest, "invalid asset: unsupported asset %q (supported: USDC, XLM)", symbol)
+	}
+}
+
 // defaultUSDCAssetContractID derives the Stellar Asset Contract ID for the
 // configured USDC asset on the configured network. POST /invoices uses it when
-// the request omits funding_asset.
+// the request omits both asset and funding_asset.
 func (h *APIHandler) defaultUSDCAssetContractID() (string, error) {
 	asset, err := xdr.NewCreditAsset(h.cfg.USDCAssetCode, h.cfg.USDCIssuer)
 	if err != nil {

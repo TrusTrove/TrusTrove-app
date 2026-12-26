@@ -1832,14 +1832,23 @@ components:
           description: >-
             Unix timestamp in seconds. Must be in the future and no more than
             5 years from the time the request is validated.
+        asset:
+          type: string
+          enum: [USDC, XLM]
+          description: >-
+            Asset symbol selected by the web form. Optional. `USDC` maps to
+            the SAC contract ID derived from the configured USDC asset
+            (`USDC_ISSUER` and `USDC_ASSET_CODE`); `XLM` maps to the native XLM
+            SAC. Mutually exclusive with `funding_asset`. An unsupported symbol
+            returns `400 invalid asset`.
         funding_asset:
           type: string
           description: >-
             SAC contract ID (C...) of the asset used to fund and settle the
-            invoice. Optional. When omitted, the indexer defaults to the SAC
-            contract ID derived from the configured USDC asset
-            (`USDC_ISSUER` and `USDC_ASSET_CODE`) on the configured network.
-            An invalid contract ID returns 400.
+            invoice. Optional. Mutually exclusive with `asset`. When both are
+            omitted, the indexer defaults to the SAC contract ID derived from
+            the configured USDC asset (`USDC_ISSUER` and `USDC_ASSET_CODE`) on
+            the configured network. An invalid contract ID returns 400.
         memo_hash:
           type: string
           pattern: "^[0-9a-f]{64}$"
