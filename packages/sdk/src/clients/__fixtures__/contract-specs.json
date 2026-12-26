@@ -1,0 +1,2022 @@
+{
+  "schemaVersion": 1,
+  "contracts": {
+    "registry": {
+      "source": "TrusTrove-contract/bindings/ts/registry.ts",
+      "unions": {
+        "BatchVerifyStatus": [
+          "AlreadyVerified",
+          "NotFound",
+          "Revoked",
+          "Verified"
+        ],
+        "MetadataKeyPolicy": ["AllowlistV1", "Unrestricted"],
+        "Role": ["Buyer", "Issuer"],
+        "VerificationStatus": ["Pending", "Revoked", "Unregistered", "Verified"]
+      },
+      "structs": {
+        "BatchVerifyOutcome": {
+          "address": "Address",
+          "status": "BatchVerifyStatus"
+        },
+        "PendingAdminTransfer": {
+          "activates_at": "u64",
+          "new_admin": "Address"
+        },
+        "Profile": {
+          "metadata": "Map<String, String>",
+          "packed_flags": "u32",
+          "registered_at": "u64"
+        }
+      },
+      "functions": {
+        "__constructor": [
+          {
+            "name": "admin",
+            "type": "Address"
+          }
+        ],
+        "accept_admin": [],
+        "batch_get_metadata_key": [
+          {
+            "name": "addresses",
+            "type": "Vec<Address>"
+          },
+          {
+            "name": "metadata_key",
+            "type": "String"
+          }
+        ],
+        "batch_get_profile_roles": [
+          {
+            "name": "addresses",
+            "type": "Vec<Address>"
+          }
+        ],
+        "batch_register_buyers": [
+          {
+            "name": "entries",
+            "type": "Vec<Tuple<Address, Map<String, String>>>"
+          }
+        ],
+        "batch_register_issuers": [
+          {
+            "name": "entries",
+            "type": "Vec<Tuple<Address, Map<String, String>>>"
+          }
+        ],
+        "batch_revoke": [
+          {
+            "name": "addresses",
+            "type": "Vec<Address>"
+          }
+        ],
+        "batch_verify_profiles": [
+          {
+            "name": "addresses",
+            "type": "Vec<Address>"
+          }
+        ],
+        "cancel_admin_transfer": [
+          {
+            "name": "caller",
+            "type": "Address"
+          }
+        ],
+        "freeze_admin": [],
+        "get_admin": [],
+        "get_allowed_metadata_keys": [],
+        "get_guardian": [],
+        "get_metadata": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "key",
+            "type": "String"
+          }
+        ],
+        "get_metadata_key_count": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_metadata_key_policy": [],
+        "get_pending_admin_transfer": [],
+        "get_profile": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_profile_count": [
+          {
+            "name": "role",
+            "type": "Role"
+          }
+        ],
+        "get_profile_metadata_hash": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_profile_version": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_registered_at": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_revocation_reason_hash": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_role": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_verification_changed_at": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_verification_status": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_verification_valid_until": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_verified_since": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_verifier": [],
+        "get_verifier_permit": [
+          {
+            "name": "verifier",
+            "type": "Address"
+          }
+        ],
+        "has_profile": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "is_admin_frozen": [],
+        "is_verified": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "is_verified_for_role": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "role",
+            "type": "Role"
+          }
+        ],
+        "issue_verifier_permit": [
+          {
+            "name": "verifier",
+            "type": "Address"
+          },
+          {
+            "name": "expires_at",
+            "type": "u64"
+          }
+        ],
+        "list_profiles": [
+          {
+            "name": "role",
+            "type": "Role"
+          },
+          {
+            "name": "start",
+            "type": "u32"
+          },
+          {
+            "name": "limit",
+            "type": "u32"
+          }
+        ],
+        "pause": [],
+        "propose_admin": [
+          {
+            "name": "new_admin",
+            "type": "Address"
+          },
+          {
+            "name": "delay",
+            "type": "u64"
+          }
+        ],
+        "register_buyer": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "metadata",
+            "type": "Map<String, String>"
+          }
+        ],
+        "register_issuer": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "metadata",
+            "type": "Map<String, String>"
+          }
+        ],
+        "reinstate": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "remove_guardian": [],
+        "remove_metadata_key": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "metadata_key",
+            "type": "String"
+          }
+        ],
+        "remove_verifier": [],
+        "renew_verification": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "valid_until",
+            "type": "Option<u64>"
+          }
+        ],
+        "revoke": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "revoke_verifier_permit": [
+          {
+            "name": "verifier",
+            "type": "Address"
+          }
+        ],
+        "revoke_with_reason": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "reason_hash",
+            "type": "BytesN<32>"
+          }
+        ],
+        "set_guardian": [
+          {
+            "name": "guardian",
+            "type": "Address"
+          }
+        ],
+        "set_metadata_key_policy": [
+          {
+            "name": "policy",
+            "type": "MetadataKeyPolicy"
+          }
+        ],
+        "set_verifier": [
+          {
+            "name": "verifier",
+            "type": "Address"
+          }
+        ],
+        "transfer_admin": [
+          {
+            "name": "new_admin",
+            "type": "Address"
+          }
+        ],
+        "transfer_ownership": [
+          {
+            "name": "new_admin",
+            "type": "Address"
+          }
+        ],
+        "unfreeze_admin": [],
+        "unpause": [],
+        "update_metadata": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "metadata",
+            "type": "Map<String, String>"
+          }
+        ],
+        "update_profile": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "metadata",
+            "type": "Map<String, String>"
+          }
+        ],
+        "upgrade": [
+          {
+            "name": "new_wasm_hash",
+            "type": "BytesN<32>"
+          }
+        ],
+        "verify_profile": [
+          {
+            "name": "caller",
+            "type": "Address"
+          },
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "verify",
+            "type": "bool"
+          }
+        ],
+        "withdraw_registration": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "index",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    "invoice": {
+      "source": "TrusTrove-contract/bindings/ts/invoice.ts",
+      "unions": {
+        "DefaultEligibilityReason": [
+          "DueDateNotPassed",
+          "Eligible",
+          "InvalidStatus"
+        ],
+        "InvoiceFundingRejectionReason": [
+          "AttestationExpired",
+          "AttestationMissing",
+          "BuyerNotVerified",
+          "InvalidDiscount",
+          "InvoiceNotListed",
+          "IssuerNotVerified",
+          "ListingExpired",
+          "UnsupportedAsset"
+        ],
+        "InvoiceStatus": [
+          "Active",
+          "Cancelled",
+          "Confirmed",
+          "Created",
+          "Defaulted",
+          "Expired",
+          "Funded",
+          "Listed",
+          "Repaid"
+        ],
+        "RepaymentAction": ["Repay", "Unavailable"],
+        "RepaymentRejectionReason": [
+          "CallerNotBuyer",
+          "ContractPaused",
+          "InvalidStatus",
+          "NoAmountDue",
+          "SettlementNotConfigured"
+        ]
+      },
+      "structs": {
+        "AssetMetadata": {
+          "code": "Option<String>",
+          "decimals": "Option<u32>"
+        },
+        "Attestation": {
+          "agent_id": "String",
+          "evidence_hash": "BytesN<32>",
+          "risk_score": "u32",
+          "submitted_at": "u64",
+          "valid_until": "u64"
+        },
+        "AttestationAge": {
+          "age_seconds": "u64",
+          "submitted_at": "u64"
+        },
+        "DefaultEligibility": {
+          "eligible": "bool",
+          "reason": "DefaultEligibilityReason"
+        },
+        "FinancingTerms": {
+          "buyer": "Address",
+          "discount_bps": "u32",
+          "due_date": "u64",
+          "face_value": "u128",
+          "funding_asset": "Address",
+          "issuer": "Address",
+          "status": "InvoiceStatus"
+        },
+        "FundingContext": {
+          "buyer": "Address",
+          "discount_bps": "u32",
+          "face_value": "u128",
+          "funding_asset": "Address",
+          "issuer": "Address",
+          "status": "u32"
+        },
+        "Invoice": {
+          "buyer": "Address",
+          "buyer_confirmed": "bool",
+          "created_at": "u64",
+          "discount_bps": "u32",
+          "due_date": "u64",
+          "face_value": "u128",
+          "funded_amount": "u128",
+          "funded_at": "Option<u64>",
+          "funding_asset": "Address",
+          "funding_pool": "Option<Address>",
+          "id": "BytesN<32>",
+          "issuer": "Address",
+          "issuer_confirmed": "bool",
+          "listed_at": "Option<u64>",
+          "remaining_balance": "u128",
+          "repaid_amount": "u128",
+          "repaid_at": "Option<u64>",
+          "shipped_at": "Option<u64>",
+          "status": "InvoiceStatus"
+        },
+        "InvoiceFundingEligibility": {
+          "asset_supported": "bool",
+          "attestation_valid_until": "Option<u64>",
+          "buyer_verified": "bool",
+          "discount_bps_valid": "bool",
+          "invoice_status": "InvoiceStatus",
+          "is_eligible": "bool",
+          "issuer_verified": "bool",
+          "listing_expiry_timestamp": "Option<u64>",
+          "rejection_reasons": "Vec<InvoiceFundingRejectionReason>"
+        },
+        "InvoiceIdPage": {
+          "ids": "Vec<BytesN<32>>",
+          "next": "Option<u32>"
+        },
+        "LifecycleTimestamps": {
+          "created_at": "Option<u64>",
+          "first_confirmation_at": "Option<u64>",
+          "funded_at": "Option<u64>",
+          "listed_at": "Option<u64>",
+          "repaid_at": "Option<u64>",
+          "second_confirmation_at": "Option<u64>",
+          "shipped_at": "Option<u64>"
+        },
+        "RepaymentEligibility": {
+          "action": "RepaymentAction",
+          "amount_due": "u128",
+          "is_eligible": "bool",
+          "rejection_reasons": "Vec<RepaymentRejectionReason>"
+        },
+        "SettlementSummary": {
+          "discount": "u128",
+          "discount_bps": "u32",
+          "due_date": "u64",
+          "earned_by_pool": "Option<u128>",
+          "elapsed": "Option<u64>",
+          "face_value": "u128",
+          "funded_amount": "u128",
+          "funded_at": "Option<u64>",
+          "refund_to_buyer": "Option<u128>",
+          "remaining_balance": "u128",
+          "repaid_amount": "u128",
+          "repaid_at": "Option<u64>",
+          "status": "InvoiceStatus",
+          "term": "Option<u64>"
+        }
+      },
+      "functions": {
+        "__constructor": [
+          {
+            "name": "admin",
+            "type": "Address"
+          },
+          {
+            "name": "registry_contract",
+            "type": "Address"
+          }
+        ],
+        "acknowledge_listing": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "add_supported_asset": [
+          {
+            "name": "asset",
+            "type": "Address"
+          }
+        ],
+        "batch_create": [
+          {
+            "name": "issuer",
+            "type": "Address"
+          },
+          {
+            "name": "entries",
+            "type": "Vec<Tuple<Address, u128, u64, Address>>"
+          }
+        ],
+        "batch_list_for_financing": [
+          {
+            "name": "entries",
+            "type": "Vec<Tuple<BytesN<32>, u32>>"
+          }
+        ],
+        "cancel": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "confirm_delivery": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "confirmer",
+            "type": "Address"
+          }
+        ],
+        "create": [
+          {
+            "name": "issuer",
+            "type": "Address"
+          },
+          {
+            "name": "buyer",
+            "type": "Address"
+          },
+          {
+            "name": "face_value",
+            "type": "u128"
+          },
+          {
+            "name": "due_date",
+            "type": "u64"
+          },
+          {
+            "name": "funding_asset",
+            "type": "Address"
+          },
+          {
+            "name": "memo_hash",
+            "type": "Option<BytesN<32>>"
+          }
+        ],
+        "create_with_memo": [
+          {
+            "name": "issuer",
+            "type": "Address"
+          },
+          {
+            "name": "buyer",
+            "type": "Address"
+          },
+          {
+            "name": "face_value",
+            "type": "u128"
+          },
+          {
+            "name": "due_date",
+            "type": "u64"
+          },
+          {
+            "name": "funding_asset",
+            "type": "Address"
+          },
+          {
+            "name": "memo_hash",
+            "type": "Option<BytesN<32>>"
+          }
+        ],
+        "create_with_po_hash": [
+          {
+            "name": "issuer",
+            "type": "Address"
+          },
+          {
+            "name": "buyer",
+            "type": "Address"
+          },
+          {
+            "name": "face_value",
+            "type": "u128"
+          },
+          {
+            "name": "due_date",
+            "type": "u64"
+          },
+          {
+            "name": "funding_asset",
+            "type": "Address"
+          },
+          {
+            "name": "memo_hash",
+            "type": "Option<BytesN<32>>"
+          },
+          {
+            "name": "po_hash",
+            "type": "BytesN<32>"
+          }
+        ],
+        "expire_listing": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "caller",
+            "type": "Address"
+          }
+        ],
+        "extend_due_date": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "new_due_date",
+            "type": "u64"
+          }
+        ],
+        "get": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_admin": [],
+        "get_agent_registry_contract": [],
+        "get_amount_due": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_asset_metadata": [
+          {
+            "name": "asset",
+            "type": "Address"
+          }
+        ],
+        "get_attestation": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_attestation_age": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_attestation_evidence_hash": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_buyer": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_buyer_acknowledgement": [],
+        "get_buyer_confirmed_at": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_buyer_invoice_ids": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "page",
+            "type": "u32"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_buyer_listing_acknowledged": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_by_buyer": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "page",
+            "type": "u32"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_by_issuer": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "page",
+            "type": "u32"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_by_status": [
+          {
+            "name": "status",
+            "type": "InvoiceStatus"
+          },
+          {
+            "name": "page",
+            "type": "u32"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_counts": [],
+        "get_created_at_range": [
+          {
+            "name": "start_time",
+            "type": "u64"
+          },
+          {
+            "name": "end_time",
+            "type": "u64"
+          },
+          {
+            "name": "cursor",
+            "type": "Option<u32>"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_default_eligibility": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_default_grace_seconds": [],
+        "get_delivery_evidence": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_discount_bps": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_due_date": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_escrow_contract": [],
+        "get_expiry_window": [],
+        "get_face_value": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_financing_terms": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_funded_amount": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_funding_asset": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_funding_context": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_funding_eligibility": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_funding_terms": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_ids_by_created_at_range": [
+          {
+            "name": "start_time",
+            "type": "u64"
+          },
+          {
+            "name": "end_time",
+            "type": "u64"
+          },
+          {
+            "name": "cursor",
+            "type": "Option<u32>"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_invoice_count_by_buyer": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_invoice_count_by_issuer": [
+          {
+            "name": "address",
+            "type": "Address"
+          }
+        ],
+        "get_invoice_ids_by_status": [
+          {
+            "name": "status",
+            "type": "InvoiceStatus"
+          },
+          {
+            "name": "cursor",
+            "type": "Option<u32>"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_issuer": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_issuer_confirmed_at": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_issuer_invoice_ids": [
+          {
+            "name": "address",
+            "type": "Address"
+          },
+          {
+            "name": "page",
+            "type": "u32"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "get_issuer_memo_hash": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_lifecycle_timestamps": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_max_due_date_extension": [],
+        "get_max_invoice_lifetime": [],
+        "get_max_listing_risk_score": [],
+        "get_memo_hash": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_pool_contract": [],
+        "get_purchase_order_hash": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_registry_contract": [],
+        "get_remaining_balance": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_repaid_amount": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_repayment_eligibility": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "caller",
+            "type": "Address"
+          }
+        ],
+        "get_seconds_to_maturity": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_settlement_summary": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_status": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_status_revision": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_supported_asset_count": [],
+        "get_supported_asset_ids": [],
+        "get_supported_assets": [],
+        "get_supported_assets_page": [
+          {
+            "name": "page",
+            "type": "u32"
+          },
+          {
+            "name": "page_size",
+            "type": "u32"
+          }
+        ],
+        "has_status_membership": [
+          {
+            "name": "status",
+            "type": "InvoiceStatus"
+          },
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "is_supported_asset": [
+          {
+            "name": "asset",
+            "type": "Address"
+          }
+        ],
+        "list_for_financing": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "discount_bps",
+            "type": "u32"
+          }
+        ],
+        "mark_defaulted": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "mark_funded": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "pool_address",
+            "type": "Address"
+          },
+          {
+            "name": "asset_address",
+            "type": "Address"
+          },
+          {
+            "name": "funded_amount",
+            "type": "u128"
+          }
+        ],
+        "mark_shipped": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "pause": [],
+        "record_delivery_evidence": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "actor",
+            "type": "Address"
+          },
+          {
+            "name": "evidence_hash",
+            "type": "BytesN<32>"
+          }
+        ],
+        "remove_supported_asset": [
+          {
+            "name": "asset",
+            "type": "Address"
+          }
+        ],
+        "repay": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "repay_early": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "repay_partial": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "amount",
+            "type": "u128"
+          }
+        ],
+        "set_agent_registry_contract": [
+          {
+            "name": "agent_registry_contract",
+            "type": "Address"
+          }
+        ],
+        "set_asset_metadata": [
+          {
+            "name": "asset",
+            "type": "Address"
+          },
+          {
+            "name": "code",
+            "type": "Option<String>"
+          },
+          {
+            "name": "decimals",
+            "type": "Option<u32>"
+          }
+        ],
+        "set_buyer_acknowledgement": [
+          {
+            "name": "required",
+            "type": "bool"
+          }
+        ],
+        "set_default_grace_seconds": [
+          {
+            "name": "seconds",
+            "type": "u64"
+          }
+        ],
+        "set_escrow_contract": [
+          {
+            "name": "escrow_contract",
+            "type": "Address"
+          }
+        ],
+        "set_expiry_window": [
+          {
+            "name": "window",
+            "type": "u64"
+          }
+        ],
+        "set_max_due_date_extension": [
+          {
+            "name": "max_extension",
+            "type": "u64"
+          }
+        ],
+        "set_max_invoice_lifetime": [
+          {
+            "name": "lifetime",
+            "type": "u64"
+          }
+        ],
+        "set_max_listing_risk_score": [
+          {
+            "name": "max_risk_score",
+            "type": "u32"
+          }
+        ],
+        "set_pool_contract": [
+          {
+            "name": "pool_contract",
+            "type": "Address"
+          }
+        ],
+        "submit_attestation": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "payload",
+            "type": "Bytes"
+          },
+          {
+            "name": "signature",
+            "type": "BytesN<65>"
+          }
+        ],
+        "transfer_ownership": [
+          {
+            "name": "new_admin",
+            "type": "Address"
+          }
+        ],
+        "trigger_default": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "unpause": [],
+        "upgrade": [
+          {
+            "name": "new_wasm_hash",
+            "type": "BytesN<32>"
+          }
+        ]
+      }
+    },
+    "escrow": {
+      "source": "TrusTrove-contract/bindings/ts/escrow.ts",
+      "unions": {
+        "EscrowAction": [
+          "DefaultHandled",
+          "Locked",
+          "ReleasedToIssuer",
+          "ReleasedToPool",
+          "TimeoutReleased"
+        ]
+      },
+      "structs": {
+        "CustodyCoverage": {
+          "can_release": "bool",
+          "token_balance": "i128",
+          "tracked_amount": "u128"
+        },
+        "EscrowEvent": {
+          "action": "EscrowAction",
+          "amount": "u128",
+          "caller": "Option<Address>",
+          "invoice_id": "BytesN<32>",
+          "sequence": "u64",
+          "timestamp": "u64"
+        },
+        "EscrowRecord": {
+          "amount": "u128",
+          "invoice_id": "BytesN<32>",
+          "issuer": "Address",
+          "locked_at": "u64"
+        },
+        "LockState": {
+          "amount": "u128",
+          "exists": "bool",
+          "locked_at": "u64"
+        },
+        "ReleaseAuthorization": {
+          "handle_default": "bool",
+          "lock": "bool",
+          "paused": "bool",
+          "release_after_timeout": "bool",
+          "release_to_issuer": "bool",
+          "release_to_pool": "bool"
+        }
+      },
+      "functions": {
+        "__constructor": [
+          {
+            "name": "admin",
+            "type": "Address"
+          },
+          {
+            "name": "pool_contract",
+            "type": "Address"
+          },
+          {
+            "name": "usdc_asset",
+            "type": "Address"
+          }
+        ],
+        "get_admin": [],
+        "get_custody_balance": [],
+        "get_custody_coverage": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_history": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_history_count": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_history_page": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "offset",
+            "type": "u32"
+          },
+          {
+            "name": "limit",
+            "type": "u32"
+          }
+        ],
+        "get_invoice_contract": [],
+        "get_last_release_recipient": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_lock_checksum": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_lock_expiration": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_lock_record": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_locked": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_locked_at": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_locked_batch": [
+          {
+            "name": "invoice_ids",
+            "type": "Vec<BytesN<32>>"
+          }
+        ],
+        "get_locked_ledger": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_min_lock_amount": [],
+        "get_pool_contract": [],
+        "get_release_authorization": [
+          {
+            "name": "caller",
+            "type": "Address"
+          }
+        ],
+        "get_release_sequence": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_timeout_window": [],
+        "get_total_returned_to_pool": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_usdc_asset": [],
+        "handle_default": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "caller",
+            "type": "Address"
+          }
+        ],
+        "has_lock": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "lock": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "amount",
+            "type": "u128"
+          },
+          {
+            "name": "issuer",
+            "type": "Address"
+          }
+        ],
+        "pause": [],
+        "recover_token": [
+          {
+            "name": "token",
+            "type": "Address"
+          },
+          {
+            "name": "to",
+            "type": "Address"
+          },
+          {
+            "name": "amount",
+            "type": "u128"
+          }
+        ],
+        "release_after_timeout": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "release_to_issuer": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "issuer",
+            "type": "Address"
+          }
+        ],
+        "release_to_pool": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "repayment_amount",
+            "type": "u128"
+          }
+        ],
+        "set_invoice_contract": [
+          {
+            "name": "invoice_contract",
+            "type": "Address"
+          }
+        ],
+        "set_min_lock_amount": [
+          {
+            "name": "min_amount",
+            "type": "u128"
+          }
+        ],
+        "set_timeout_window": [
+          {
+            "name": "window",
+            "type": "u64"
+          }
+        ],
+        "unpause": [],
+        "upgrade": [
+          {
+            "name": "new_wasm_hash",
+            "type": "BytesN<32>"
+          }
+        ],
+        "was_released_to_issuer": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ]
+      }
+    },
+    "pool": {
+      "source": "TrusTrove-contract/bindings/ts/pool.ts",
+      "unions": {
+        "FundingRejectionReason": [
+          "AlreadyFunded",
+          "AssetMismatch",
+          "BuyerNotVerified",
+          "ContractPaused",
+          "DiscountBelowMinimum",
+          "InsufficientLiquidity",
+          "InvalidAmount",
+          "InvoiceExposureLimitExceeded",
+          "InvoiceNotListed",
+          "IssuerNotVerified",
+          "MaturityTooLong",
+          "MaxLossExceeded",
+          "Overflow",
+          "UnderMinimumFunding",
+          "UtilizationCapExceeded"
+        ]
+      },
+      "structs": {
+        "AssetBalanceReconciliation": {
+          "actual_token_balance": "u128",
+          "recorded_available_liquidity": "u128",
+          "signed_difference": "i128"
+        },
+        "FundingEligibility": {
+          "available_liquidity": "u128",
+          "funded_amount": "u128",
+          "funding_asset_matches": "bool",
+          "invoice_status": "u32",
+          "is_eligible": "bool",
+          "max_fundable_amount": "u128",
+          "max_utilization_bps": "u32",
+          "rejection_reasons": "Vec<FundingRejectionReason>",
+          "utilization_rate_bps": "u32"
+        },
+        "LPPosition": {
+          "deposit_count": "u32",
+          "shares": "u128",
+          "usdc_value": "u128",
+          "yield_earned": "u128"
+        },
+        "PoolConfig": {
+          "admin": "Address",
+          "escrow_contract": "Address",
+          "funding_asset": "Address",
+          "invoice_contract": "Address",
+          "max_batch_size": "u32",
+          "max_loss_threshold_bps": "Option<u32>",
+          "max_utilization_bps": "u32",
+          "min_discount_bps": "u32",
+          "min_initial_deposit": "u128",
+          "protocol_fee_bps": "u32",
+          "registry_contract": "Address",
+          "treasury": "Option<Address>"
+        },
+        "PoolStats": {
+          "active_invoice_count": "u32",
+          "available_liquidity": "u128",
+          "max_utilization_bps": "u32",
+          "total_deposits": "u128",
+          "total_funded": "u128",
+          "total_loss_realised": "u128",
+          "total_shares": "u128",
+          "total_yield_distributed": "u128",
+          "utilization_rate_bps": "u32"
+        },
+        "WithdrawalPreview": {
+          "principal_amount": "u128",
+          "usdc_amount": "u128",
+          "yield_amount": "u128"
+        }
+      },
+      "functions": {
+        "__constructor": [
+          {
+            "name": "admin",
+            "type": "Address"
+          },
+          {
+            "name": "invoice_contract",
+            "type": "Address"
+          },
+          {
+            "name": "escrow_contract",
+            "type": "Address"
+          },
+          {
+            "name": "funding_asset",
+            "type": "Address"
+          },
+          {
+            "name": "registry_contract",
+            "type": "Address"
+          },
+          {
+            "name": "treasury",
+            "type": "Address"
+          },
+          {
+            "name": "min_initial_deposit",
+            "type": "u128"
+          },
+          {
+            "name": "share_name",
+            "type": "String"
+          },
+          {
+            "name": "share_symbol",
+            "type": "String"
+          },
+          {
+            "name": "share_decimals",
+            "type": "u32"
+          }
+        ],
+        "allowance": [
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "spender",
+            "type": "Address"
+          }
+        ],
+        "approve": [
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "spender",
+            "type": "Address"
+          },
+          {
+            "name": "amount",
+            "type": "i128"
+          },
+          {
+            "name": "expiration_ledger",
+            "type": "u32"
+          }
+        ],
+        "backfill_cumulative_funded": [
+          {
+            "name": "total_funded",
+            "type": "u128"
+          }
+        ],
+        "backfill_funded_invoice_buyer": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "balance": [
+          {
+            "name": "id",
+            "type": "Address"
+          }
+        ],
+        "batch_fund_invoice": [
+          {
+            "name": "invoice_ids",
+            "type": "Vec<BytesN<32>>"
+          }
+        ],
+        "decimals": [],
+        "deposit": [
+          {
+            "name": "lp",
+            "type": "Address"
+          },
+          {
+            "name": "usdc_amount",
+            "type": "u128"
+          }
+        ],
+        "fund_invoice": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_admin": [],
+        "get_asset_balance_reconciliation": [],
+        "get_deposit_lock_period": [],
+        "get_escrow_contract": [],
+        "get_fee_bps": [],
+        "get_funded_amount": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_funding_asset": [],
+        "get_funding_eligibility": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "get_invoice_contract": [],
+        "get_lifetime_deposited_volume": [],
+        "get_lifetime_funded_volume": [],
+        "get_lifetime_refund_volume": [],
+        "get_lifetime_repaid_volume": [],
+        "get_lifetime_withdrawn_volume": [],
+        "get_lp_deposit_cap": [],
+        "get_lp_position": [
+          {
+            "name": "lp",
+            "type": "Address"
+          }
+        ],
+        "get_max_fundable_amount": [],
+        "get_max_invoice_exposure_bps": [],
+        "get_max_loss_threshold": [],
+        "get_max_time_to_maturity": [],
+        "get_min_discount_bps": [],
+        "get_min_fund_principal": [],
+        "get_min_retained_liquidity": [],
+        "get_pool_config": [],
+        "get_pool_state_hash": [],
+        "get_protocol_fee_bps": [],
+        "get_realized_loss_ratio_bps": [],
+        "get_share_price": [],
+        "get_stats": [],
+        "get_suggested_discount_bps": [],
+        "get_treasury": [],
+        "get_treasury_address": [],
+        "get_usdc_asset": [],
+        "get_utilization_rate": [],
+        "handle_default": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          }
+        ],
+        "name": [],
+        "pause": [],
+        "preview_deposit": [
+          {
+            "name": "usdc_amount",
+            "type": "u128"
+          }
+        ],
+        "preview_withdraw": [
+          {
+            "name": "shares",
+            "type": "u128"
+          }
+        ],
+        "preview_withdraw_breakdown": [
+          {
+            "name": "lp",
+            "type": "Address"
+          },
+          {
+            "name": "shares",
+            "type": "u128"
+          }
+        ],
+        "receive_repayment": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "amount",
+            "type": "u128"
+          }
+        ],
+        "receive_repayment_with_refund": [
+          {
+            "name": "invoice_id",
+            "type": "BytesN<32>"
+          },
+          {
+            "name": "amount",
+            "type": "u128"
+          },
+          {
+            "name": "refund",
+            "type": "u128"
+          },
+          {
+            "name": "buyer",
+            "type": "Address"
+          }
+        ],
+        "reconcile_donation": [],
+        "set_deposit_lock_period": [
+          {
+            "name": "lock_period_secs",
+            "type": "u64"
+          }
+        ],
+        "set_lp_deposit_cap": [
+          {
+            "name": "amount",
+            "type": "u128"
+          }
+        ],
+        "set_max_invoice_exposure": [
+          {
+            "name": "max_bps",
+            "type": "u32"
+          }
+        ],
+        "set_max_loss_threshold": [
+          {
+            "name": "threshold_bps",
+            "type": "Option<u32>"
+          }
+        ],
+        "set_max_time_to_maturity": [
+          {
+            "name": "max_seconds",
+            "type": "u64"
+          }
+        ],
+        "set_max_utilization": [
+          {
+            "name": "admin",
+            "type": "Address"
+          },
+          {
+            "name": "new_cap_bps",
+            "type": "u32"
+          }
+        ],
+        "set_min_discount": [
+          {
+            "name": "bps",
+            "type": "u32"
+          }
+        ],
+        "set_min_fund_principal": [
+          {
+            "name": "min_amount",
+            "type": "u128"
+          }
+        ],
+        "set_min_retained_liquidity": [
+          {
+            "name": "amount",
+            "type": "u128"
+          }
+        ],
+        "set_protocol_fee": [
+          {
+            "name": "fee_bps",
+            "type": "u32"
+          },
+          {
+            "name": "treasury",
+            "type": "Address"
+          }
+        ],
+        "symbol": [],
+        "total_supply": [],
+        "transfer": [
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "to",
+            "type": "Address"
+          },
+          {
+            "name": "amount",
+            "type": "i128"
+          }
+        ],
+        "transfer_from": [
+          {
+            "name": "spender",
+            "type": "Address"
+          },
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "to",
+            "type": "Address"
+          },
+          {
+            "name": "amount",
+            "type": "i128"
+          }
+        ],
+        "transfer_ownership": [
+          {
+            "name": "new_admin",
+            "type": "Address"
+          }
+        ],
+        "transfer_shares": [
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "to",
+            "type": "Address"
+          },
+          {
+            "name": "amount",
+            "type": "i128"
+          }
+        ],
+        "unpause": [],
+        "upgrade": [
+          {
+            "name": "new_wasm_hash",
+            "type": "BytesN<32>"
+          }
+        ],
+        "withdraw": [
+          {
+            "name": "lp",
+            "type": "Address"
+          },
+          {
+            "name": "shares",
+            "type": "u128"
+          }
+        ],
+        "withdraw_with_min_amount": [
+          {
+            "name": "lp",
+            "type": "Address"
+          },
+          {
+            "name": "shares",
+            "type": "u128"
+          },
+          {
+            "name": "min_amount",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    "token": {
+      "source": "SEP-41 Stellar Asset Contract standard interface",
+      "unions": {},
+      "structs": {},
+      "functions": {
+        "allowance": [
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "spender",
+            "type": "Address"
+          }
+        ],
+        "approve": [
+          {
+            "name": "from",
+            "type": "Address"
+          },
+          {
+            "name": "spender",
+            "type": "Address"
+          },
+          {
+            "name": "amount",
+            "type": "i128"
+          },
+          {
+            "name": "expiration_ledger",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    "agent_registry": {
+      "source": "Underwrite external agent-registry contract",
+      "unions": {},
+      "structs": {},
+      "functions": {
+        "get_agent": [
+          {
+            "name": "agent_id",
+            "type": "Symbol"
+          }
+        ]
+      }
+    }
+  }
+}

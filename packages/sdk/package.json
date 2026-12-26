@@ -26,6 +26,7 @@
     "lint": "eslint . --ext .ts",
     "test": "vitest run --passWithNoTests",
     "test:coverage": "vitest run --coverage --passWithNoTests",
+    "refresh:specs": "node scripts/refresh-contract-specs.mjs",
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {

@@ -34,3 +34,20 @@ const contractUrl = getExplorerUrl(
 - **Supported Networks**: `mainnet`, `testnet`, `futurenet`, `pubnet`. Unsupported network names throw an error.
 - **Supported Item Types**: `transaction`, `account`, `contract`.
 - **Sanitization**: Identifiers are checked for emptiness and passed through `encodeURIComponent` to prevent injection.
+
+## Contract ABI Snapshot & Refresh
+
+`src/clients/contractAbi.test.ts` checks every `writeContract` and `readContract` call in `src/clients/*` against the vendored Soroban contract ABI snapshot at `src/clients/__fixtures__/contract-specs.json` (function existence, argument count, `ScVal` types, and `BytesN<N>` lengths).
+
+When contract signatures change in `TrusTrove-contract`, refresh the snapshot from either the generated TypeScript bindings or compiled WASM artifacts:
+
+```bash
+# Option 1: From a local TrusTrove-contract checkout (bindings/ts)
+pnpm --filter @trusttrove/sdk refresh:specs -- --bindings-dir ../TrusTrove-contract/bindings/ts
+
+# Option 2: From compiled release WASMs via `stellar contract inspect`
+pnpm --filter @trusttrove/sdk refresh:specs -- --wasm-dir ../TrusTrove-contract/target/wasm32v1-none/release
+
+# Verify the committed snapshot is up to date without writing
+pnpm --filter @trusttrove/sdk refresh:specs -- --bindings-dir ../TrusTrove-contract/bindings/ts --check
+```
