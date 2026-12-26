@@ -53,7 +53,7 @@ type APIHandler struct {
 	storeInvoiceDocumentHashFn    func(context.Context, string, string) error
 	getInvoiceIDsByDocumentHashFn func(context.Context, string) ([]string, error)
 	getPartyHistoryFn             func(context.Context, string, int64) (*db.PartyHistory, error)
-	exportInvoicesForIssuerFn     func(context.Context, string, string, string) ([]*db.DbInvoice, error)
+	exportInvoicesPageFn          func(context.Context, string, string, string, int64, int64, *db.InvoiceCursor, int) ([]*db.DbInvoice, string, error)
 	getIssuerAgingFn              func(context.Context, string, int64) (*db.ReceivablesAgingSummary, error)
 	getPoolExposureByBuyerFn      func(context.Context, int64) (*db.BuyerExposureResponse, error)
 	getPoolMaturityLadderFn       func(context.Context, int64) (*db.MaturityLadderResponse, error)
@@ -102,7 +102,7 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getPartyHistoryFn: func(ctx context.Context, address string, now int64) (*db.PartyHistory, error) {
 			return db.GetPartyHistory(ctx, db.Pool, address, now)
 		},
-		exportInvoicesForIssuerFn: exportInvoicesForIssuerFn,
+		exportInvoicesPageFn: db.GetInvoicesCursor,
 		getIssuerAgingFn: func(ctx context.Context, issuer string, asOf int64) (*db.ReceivablesAgingSummary, error) {
 			return db.GetIssuerReceivablesAging(ctx, db.Pool, issuer, asOf)
 		},
