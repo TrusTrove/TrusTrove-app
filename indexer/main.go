@@ -18,6 +18,7 @@ import (
 	"trusttrove/indexer/config"
 	"trusttrove/indexer/db"
 	"trusttrove/indexer/listener"
+	"trusttrove/indexer/retention"
 	"trusttrove/indexer/webhook"
 	"trusttrove/indexer/webhooks"
 )
@@ -134,6 +135,8 @@ func run(ctx context.Context, cfg *config.Config) error {
 	workerCfg := webhooks.DefaultWorkerConfig()
 	workerCfg.Concurrency = cfg.WebhookConcurrency
 	worker := webhooks.NewDeliveryWorker(workerCfg)
+	retentionJob := retention.NewRetentionJob(cfg.WebhookRetentionDays, cfg.WebhookRetentionInterval)
+	go retentionJob.Start(ctx)
 	health := handler.ListenerHealth()
 	eventListener := listener.NewEventListener(cfg, health, webhook.NewDispatcher())
 

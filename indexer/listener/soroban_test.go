@@ -76,6 +76,8 @@ func newTestEventListener(t *testing.T, cfgOverrides ...func(*config.Config)) *E
 	l.getCheckpointFn = func(_ context.Context) (int32, error) { return 0, nil }
 	l.getLatestProcessedLedgerFn = func(_ context.Context) (int32, error) { return 0, nil }
 	l.upsertCheckpointFn = func(_ context.Context, _ int32) error { return nil }
+	l.getFinalizedLedgerFn = func(_ context.Context) (int32, string, error) { return 0, "", nil }
+	l.saveFinalizedLedgerFn = func(_ context.Context, _ int32, _ string) error { return nil }
 	l.areEventsProcessedFn = func(_ context.Context, _ []string) (map[string]bool, error) {
 		return map[string]bool{}, nil
 	}
@@ -875,6 +877,195 @@ func TestGetLedgerHash_ReturnsHeaderHash(t *testing.T) {
 	}
 	if hash != "abc123" {
 		t.Errorf("hash = %q, want abc123", hash)
+	}
+}
+
+func TestRecordFinalizedLedger_PersistsHash(t *testing.T) {
+	l := newTestEventListener(t)
+	l.getLedgerHashFn = func(_ context.Context, sequence int32) (string, error) {
+		return fmt.Sprintf("hash-%d", sequence), nil
+	}
+	var savedLedger int32
+	var savedHash string
+	l.saveFinalizedLedgerFn = func(_ context.Context, ledger int32, hash string) error {
+		savedLedger = ledger
+		savedHash = hash
+		return nil
+	}
+
+	l.recordFinalizedLedger(context.Background(), 500)
+
+	if savedLedger != 500 || savedHash != "hash-500" {
+		t.Errorf("persisted = (%d, %q), want (500, hash-500)", savedLedger, savedHash)
+	}
+}
+
+func TestRestoreFinalizedLedger_PersistedHashSurvivesRestart(t *testing.T) {
+	var storedLedger int32
+	var storedHash string
+
+	first := newTestEventListener(t)
+	first.getLedgerHashFn = func(_ context.Context, sequence int32) (string, error) {
+		if sequence != 500 {
+			t.Errorf("hash requested for ledger %d, want 500", sequence)
+		}
+		return "hash-500", nil
+	}
+	first.saveFinalizedLedgerFn = func(_ context.Context, ledger int32, hash string) error {
+		storedLedger = ledger
+		storedHash = hash
+		return nil
+	}
+	first.recordFinalizedLedger(context.Background(), 500)
+
+	// A fresh listener models a process restart: it has no in-memory record
+	// and must load the persisted boundary before resuming.
+	restarted := newTestEventListener(t)
+	restarted.getFinalizedLedgerFn = func(_ context.Context) (int32, string, error) {
+		return storedLedger, storedHash, nil
+	}
+	restarted.getLedgerHashFn = func(_ context.Context, sequence int32) (string, error) {
+		if sequence != 500 {
+			t.Errorf("startup verification requested ledger %d, want 500", sequence)
+		}
+		return "hash-500", nil
+	}
+
+	if err := restarted.restoreFinalizedLedger(context.Background()); err != nil {
+		t.Fatalf("restoreFinalizedLedger: %v", err)
+	}
+	if restarted.finalizedLedger != 500 || restarted.finalizedHash != "hash-500" {
+		t.Errorf("restored = (%d, %q), want (500, hash-500)", restarted.finalizedLedger, restarted.finalizedHash)
+	}
+}
+
+func TestStart_PersistedReorgMismatchHalts(t *testing.T) {
+	l := newTestEventListener(t)
+	l.getFinalizedLedgerFn = func(_ context.Context) (int32, string, error) {
+		return 500, "original-hash", nil
+	}
+	l.getLedgerHashFn = func(_ context.Context, sequence int32) (string, error) {
+		if sequence != 500 {
+			t.Errorf("startup verification requested ledger %d, want 500", sequence)
+		}
+		return "reorged-hash", nil
+	}
+
+	err := l.Start(context.Background())
+	if err == nil {
+		t.Fatal("expected Start to halt with a reorg error on a persisted hash mismatch")
+	}
+	for _, want := range []string{"reorg detected at ledger 500", "replay", "restart the listener"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("startup reorg error %q does not contain the recovery step %q", err, want)
+		}
+	}
+	if l.health.IsHealthy() {
+		t.Error("expected listener health to report the halt")
+	}
+}
+
+func TestGetLedgerCloseTime_ReturnsHeaderCloseTime(t *testing.T) {
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		if method != "getLedgers" {
+			t.Errorf("expected getLedgers, got %s", method)
+		}
+		return map[string]any{
+			"ledgers": []any{map[string]any{
+				"sequence":        500,
+				"hash":            "abc123",
+				"ledgerCloseTime": "1700000123",
+			}},
+		}, http.StatusOK
+	})
+
+	l := newTestEventListener(t, func(c *config.Config) { c.SorobanRPCURL = server.URL })
+
+	closeTime, err := l.getLedgerCloseTime(context.Background(), 500)
+	if err != nil {
+		t.Fatalf("getLedgerCloseTime: %v", err)
+	}
+	if closeTime != 1700000123 {
+		t.Errorf("close time = %d, want 1700000123", closeTime)
+	}
+}
+
+func TestResolveLedgerClosedAt_UsesParsedEventTime(t *testing.T) {
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		t.Errorf("unexpected RPC call %s for a valid ledgerClosedAt", method)
+		return nil, http.StatusInternalServerError
+	})
+	l := newTestEventListener(t, func(c *config.Config) { c.SorobanRPCURL = server.URL })
+
+	event := SorobanEvent{
+		ID:             "evt-1",
+		Ledger:         500,
+		LedgerClosedAt: "2024-01-02T03:04:05Z",
+	}
+	want := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC).Unix()
+	if got := l.resolveLedgerClosedAt(context.Background(), event); got != want {
+		t.Errorf("ledgerClosedAt = %d, want %d", got, want)
+	}
+}
+
+func TestResolveLedgerClosedAt_FallsBackToGetLedgers(t *testing.T) {
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{
+		Level: slog.LevelWarn,
+	})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	const eventID = "evt-unparseable-777"
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		if method != "getLedgers" {
+			t.Errorf("expected getLedgers fallback, got %s", method)
+		}
+		return map[string]any{
+			"ledgers": []any{map[string]any{
+				"sequence":        777,
+				"hash":            "abc123",
+				"ledgerCloseTime": "1700000777",
+			}},
+		}, http.StatusOK
+	})
+	l := newTestEventListener(t, func(c *config.Config) { c.SorobanRPCURL = server.URL })
+
+	event := SorobanEvent{
+		ID:             eventID,
+		Ledger:         777,
+		LedgerClosedAt: "not-a-timestamp",
+	}
+	got := l.resolveLedgerClosedAt(context.Background(), event)
+	if got != 1700000777 {
+		t.Errorf("ledgerClosedAt = %d, want the RPC close time 1700000777", got)
+	}
+
+	logged := logBuf.String()
+	if !strings.Contains(logged, eventID) {
+		t.Errorf("expected the parse-failure warning to include event id %q, got %q", eventID, logged)
+	}
+	if !strings.Contains(logged, "Could not parse event ledgerClosedAt") {
+		t.Errorf("expected a parse-failure warning, got %q", logged)
+	}
+}
+
+func TestResolveLedgerClosedAt_FallsBackToClockWhenLookupFails(t *testing.T) {
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		return nil, http.StatusInternalServerError
+	})
+	l := newTestEventListener(t, func(c *config.Config) { c.SorobanRPCURL = server.URL })
+
+	event := SorobanEvent{
+		ID:             "evt-lookup-fails",
+		Ledger:         888,
+		LedgerClosedAt: "still-not-a-timestamp",
+	}
+	before := time.Now().Unix()
+	got := l.resolveLedgerClosedAt(context.Background(), event)
+	after := time.Now().Unix()
+	if got < before || got > after {
+		t.Errorf("fallback time = %d, want within [%d, %d]", got, before, after)
 	}
 }
 

@@ -47,6 +47,7 @@ const mockInvoice = {
   asset: "USDC",
   discountBps: 0,
   fundedAmount: 0n,
+  riskScoreBps: 1500,
   dueDate: Math.floor(Date.now() / 1000) + 86400 * 30,
 };
 

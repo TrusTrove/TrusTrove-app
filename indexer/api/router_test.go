@@ -77,6 +77,54 @@ func TestCORSMiddleware_AllowsConfiguredOrigin(t *testing.T) {
 	}
 }
 
+func TestCORSMiddleware_ExposesHeadersOnAllowedOrigin(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set("Origin", "https://trustrove.vercel.app")
+	rr := httptest.NewRecorder()
+
+	CORSMiddleware([]string{"https://trustrove.vercel.app"})(next).ServeHTTP(rr, req)
+
+	want := "X-Request-Id, X-Indexer-Ledger, X-Indexer-Ledger-Closed-At, Retry-After"
+	if got := rr.Header().Get("Access-Control-Expose-Headers"); got != want {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want %q", got, want)
+	}
+}
+
+func TestCORSMiddleware_PreflightIncludesMaxAge(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("preflight should not reach the next handler")
+	})
+
+	t.Run("default", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/auth", nil)
+		req.Header.Set("Origin", "https://trustrove.vercel.app")
+		rr := httptest.NewRecorder()
+		CORSMiddleware([]string{"https://trustrove.vercel.app"})(next).ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want %d", rr.Code, http.StatusNoContent)
+		}
+		if got := rr.Header().Get("Access-Control-Max-Age"); got != "600" {
+			t.Fatalf("Access-Control-Max-Age = %q, want 600", got)
+		}
+	})
+
+	t.Run("configured", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/auth", nil)
+		req.Header.Set("Origin", "https://trustrove.vercel.app")
+		rr := httptest.NewRecorder()
+		CORSMiddleware([]string{"https://trustrove.vercel.app"}, 120)(next).ServeHTTP(rr, req)
+
+		if got := rr.Header().Get("Access-Control-Max-Age"); got != "120" {
+			t.Fatalf("Access-Control-Max-Age = %q, want 120", got)
+		}
+	})
+}
+
 func TestCORSMiddleware_RejectsUnlistedOrigin(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
@@ -523,6 +571,36 @@ func TestPerClientRateLimiter_ConcurrentEviction(t *testing.T) {
 
 	if bucketCount > maxSize+1 {
 		t.Errorf("bucket count %d exceeds maxSize %d", bucketCount, maxSize)
+	}
+}
+
+func TestPerClientRateLimiter_LRUEvictsLeastRecentlyUsed(t *testing.T) {
+	maxSize := 2
+	rl := newPerClientRateLimiter(10, 20, maxSize)
+	defer rl.Stop()
+
+	rl.allow("ip:a")
+	rl.allow("ip:b")
+	// Refresh "ip:a" so "ip:b" becomes the least recently used entry.
+	rl.allow("ip:a")
+	rl.allow("ip:c")
+
+	rl.mu.RLock()
+	_, hasA := rl.buckets["ip:a"]
+	_, hasB := rl.buckets["ip:b"]
+	_, hasC := rl.buckets["ip:c"]
+	count := len(rl.buckets)
+	indexCount := len(rl.lruIndex)
+	rl.mu.RUnlock()
+
+	if hasB {
+		t.Error("least recently used bucket ip:b should have been evicted")
+	}
+	if !hasA || !hasC {
+		t.Errorf("expected ip:a and ip:c to remain, got a=%v c=%v", hasA, hasC)
+	}
+	if count != maxSize || indexCount != maxSize {
+		t.Errorf("bucket map = %d, index = %d, want %d", count, indexCount, maxSize)
 	}
 }
 

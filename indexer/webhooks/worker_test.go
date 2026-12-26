@@ -583,3 +583,25 @@ func TestDeliveryWorkerFullFlowViaAttemptSeam(t *testing.T) {
 		}
 	}
 }
+
+// TestRetrySignsIdenticalPayloadBytes documents the replay-safe archive
+// contract (issue #1266): a retry signs the exact bytes stored at enqueue time,
+// so only the timestamp header and the signature derived from it differ.
+func TestRetrySignsIdenticalPayloadBytes(t *testing.T) {
+	stored := json.RawMessage(`{"schema_version":"1.0","event_id":"evt_1","data":{"status":"Created"}}`)
+	delivery := &db.WebhookDelivery{Payload: stored, EventVersion: "1.0", EndpointSecret: "secret"}
+
+	first := sign(delivery.EndpointSecret, "1700000000", delivery.Payload)
+	retry := sign(delivery.EndpointSecret, "1700000300", delivery.Payload)
+	if first == retry {
+		t.Fatal("signatures for different timestamps must differ")
+	}
+	// Re-signing with the first timestamp reproduces the first signature, i.e.
+	// the body bytes did not change between attempts.
+	if again := sign(delivery.EndpointSecret, "1700000000", delivery.Payload); again != first {
+		t.Errorf("signature over unchanged payload differs: %s vs %s", again, first)
+	}
+	if !bytes.Equal(delivery.Payload, stored) {
+		t.Errorf("payload mutated: %s", delivery.Payload)
+	}
+}

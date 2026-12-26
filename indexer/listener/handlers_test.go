@@ -127,6 +127,51 @@ func makeInvoiceCreatedValue(rawIDBytes []byte, issuer, buyer string, faceValue,
 	return encodeScVal(mapVal)
 }
 
+// makeDeliveryEvidenceRecordedEvent builds a synthetic event in the exact shape
+// contracts/invoice/src/events.rs publishes for delivery_evidence_recorded:
+// topics ["delivery_evidence_recorded", invoice_id, actor] and value BytesN<32>.
+func makeDeliveryEvidenceRecordedEvent(t *testing.T, id string, rawIDBytes []byte, actor string, evidenceHash []byte) SorobanEvent {
+	t.Helper()
+	idScBytes := xdr.ScBytes(rawIDBytes)
+	return SorobanEvent{
+		ID:             id,
+		ContractID:     "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+		Ledger:         1004,
+		LedgerClosedAt: time.Now().Format(time.RFC3339),
+		Topic: []string{
+			encodeSymbol("delivery_evidence_recorded"),
+			encodeScVal(xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &idScBytes}),
+			encodeScVal(makeAccountAddressScVal(actor)),
+		},
+		Value: makeHashBytesValue(evidenceHash),
+	}
+}
+
+// makeBuyerListingAcknowledgedEvent builds a synthetic event in the exact shape
+// contracts/invoice/src/events.rs publishes for buyer_listing_acknowledged:
+// topics ["buyer_listing_acknowledged", invoice_id, buyer] and value ().
+func makeBuyerListingAcknowledgedEvent(t *testing.T, id string, rawIDBytes []byte, buyer string) SorobanEvent {
+	t.Helper()
+	idScBytes := xdr.ScBytes(rawIDBytes)
+	return SorobanEvent{
+		ID:             id,
+		ContractID:     "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+		Ledger:         1005,
+		LedgerClosedAt: time.Now().Format(time.RFC3339),
+		Topic: []string{
+			encodeSymbol("buyer_listing_acknowledged"),
+			encodeScVal(xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &idScBytes}),
+			encodeScVal(makeAccountAddressScVal(buyer)),
+		},
+		Value: encodeScVal(xdr.ScVal{Type: xdr.ScValTypeScvVoid}),
+	}
+}
+
+func makeHashBytesValue(raw []byte) string {
+	b := xdr.ScBytes(raw)
+	return encodeScVal(xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &b})
+}
+
 // makeU128PairValue builds the base64-encoded XDR for the (amount, shares)
 // tuple pool deposit and withdraw events publish as an ScVec of two u128s.
 func makeU128PairValue(primary, secondary uint64) string {
@@ -753,6 +798,154 @@ func TestHandleAttestationSubmitted(t *testing.T) {
 	}
 	if got.RiskScoreBps == nil || *got.RiskScoreBps != 2500 {
 		t.Errorf("RiskScoreBps: got %v, want %d", got.RiskScoreBps, 2500)
+	}
+}
+
+func TestHandleDeliveryEvidenceRecorded(t *testing.T) {
+	skipIfNoDB(t)
+
+	l := newTestListener()
+	ctx := context.Background()
+
+	const (
+		issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+		buyer  = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN"
+	)
+	rawIDBytes := []byte(fmt.Sprintf("evidence%d", time.Now().UnixNano()))
+	invoiceIDHex := fmt.Sprintf("%x", rawIDBytes)
+	evidenceHash := []byte(strings.Repeat("ab", 16))
+	evidenceHashHex := fmt.Sprintf("%x", evidenceHash)
+	eventID := fmt.Sprintf("event-delivery-evidence-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		if db.Pool != nil {
+			_, _ = db.Pool.Exec(ctx, "DELETE FROM events_log WHERE event_id = $1", eventID)
+			_, _ = db.Pool.Exec(ctx, "DELETE FROM invoices WHERE id = $1", invoiceIDHex)
+		}
+	})
+
+	inv := &db.DbInvoice{
+		ID:           invoiceIDHex,
+		Issuer:       issuer,
+		Buyer:        buyer,
+		FaceValue:    "1000000000",
+		FundedAmount: "1000000000",
+		DueDate:      time.Now().Add(30 * 24 * time.Hour).Unix(),
+		Status:       "Active",
+		CreatedAt:    time.Now().Unix(),
+	}
+	if _, err := db.InsertInvoice(ctx, db.Pool, inv); err != nil {
+		t.Fatalf("setup InsertInvoice: %v", err)
+	}
+
+	event := makeDeliveryEvidenceRecordedEvent(t, eventID, rawIDBytes, issuer, evidenceHash)
+	if err := l.handleEvent(ctx, event); err != nil {
+		t.Fatalf("handleEvent(delivery_evidence_recorded): %v", err)
+	}
+
+	got, err := db.GetInvoiceByID(ctx, db.Pool, invoiceIDHex)
+	if err != nil || got == nil {
+		t.Fatalf("GetInvoiceByID after delivery evidence: err=%v, got=%v", err, got)
+	}
+	if got.DeliveryEvidenceHash == nil || *got.DeliveryEvidenceHash != evidenceHashHex {
+		t.Errorf("DeliveryEvidenceHash: got %v, want %q", got.DeliveryEvidenceHash, evidenceHashHex)
+	}
+
+	events, err := db.GetInvoiceEvents(ctx, invoiceIDHex)
+	if err != nil {
+		t.Fatalf("GetInvoiceEvents: %v", err)
+	}
+	if len(events) != 1 || events[0].EventType != "delivery_evidence_recorded" {
+		t.Errorf("invoice events: got %+v, want one delivery_evidence_recorded event", events)
+	}
+}
+
+func TestHandleBuyerListingAcknowledged(t *testing.T) {
+	skipIfNoDB(t)
+
+	l := newTestListener()
+	ctx := context.Background()
+
+	const (
+		issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+		buyer  = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN"
+	)
+	rawIDBytes := []byte(fmt.Sprintf("acknowledged%d", time.Now().UnixNano()))
+	invoiceIDHex := fmt.Sprintf("%x", rawIDBytes)
+	eventID := fmt.Sprintf("event-buyer-ack-%d", time.Now().UnixNano())
+	ackTime := time.Now().Truncate(time.Second)
+	t.Cleanup(func() {
+		if db.Pool != nil {
+			_, _ = db.Pool.Exec(ctx, "DELETE FROM events_log WHERE event_id = $1", eventID)
+			_, _ = db.Pool.Exec(ctx, "DELETE FROM invoices WHERE id = $1", invoiceIDHex)
+		}
+	})
+
+	inv := &db.DbInvoice{
+		ID:           invoiceIDHex,
+		Issuer:       issuer,
+		Buyer:        buyer,
+		FaceValue:    "1000000000",
+		FundedAmount: "0",
+		DueDate:      time.Now().Add(30 * 24 * time.Hour).Unix(),
+		Status:       "Created",
+		CreatedAt:    time.Now().Unix(),
+	}
+	if _, err := db.InsertInvoice(ctx, db.Pool, inv); err != nil {
+		t.Fatalf("setup InsertInvoice: %v", err)
+	}
+
+	event := makeBuyerListingAcknowledgedEvent(t, eventID, rawIDBytes, buyer)
+	event.LedgerClosedAt = ackTime.Format(time.RFC3339)
+	if err := l.handleEvent(ctx, event); err != nil {
+		t.Fatalf("handleEvent(buyer_listing_acknowledged): %v", err)
+	}
+
+	got, err := db.GetInvoiceByID(ctx, db.Pool, invoiceIDHex)
+	if err != nil || got == nil {
+		t.Fatalf("GetInvoiceByID after buyer acknowledgement: err=%v, got=%v", err, got)
+	}
+	if got.BuyerAcknowledgedAt == nil || *got.BuyerAcknowledgedAt != ackTime.Unix() {
+		t.Errorf("BuyerAcknowledgedAt: got %v, want %d", got.BuyerAcknowledgedAt, ackTime.Unix())
+	}
+
+	events, err := db.GetInvoiceEvents(ctx, invoiceIDHex)
+	if err != nil {
+		t.Fatalf("GetInvoiceEvents: %v", err)
+	}
+	if len(events) != 1 || events[0].EventType != "buyer_listing_acknowledged" {
+		t.Errorf("invoice events: got %+v, want one buyer_listing_acknowledged event", events)
+	}
+}
+
+func TestHandleDeliveryEvidenceRecorded_ShortTopic(t *testing.T) {
+	l := newTestListener()
+	ctx := context.Background()
+	event := SorobanEvent{
+		ID:             "event-delivery-evidence-short-topic",
+		ContractID:     "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+		Ledger:         1012,
+		LedgerClosedAt: time.Now().Format(time.RFC3339),
+		Topic:          []string{encodeSymbol("delivery_evidence_recorded")},
+		Value:          encodeScVal(xdr.ScVal{Type: xdr.ScValTypeScvVoid}),
+	}
+	if err := l.handleDeliveryEvidenceRecorded(ctx, db.Pool, event); err == nil {
+		t.Fatal("expected error for short topic, got nil")
+	}
+}
+
+func TestHandleBuyerListingAcknowledged_ShortTopic(t *testing.T) {
+	l := newTestListener()
+	ctx := context.Background()
+	event := SorobanEvent{
+		ID:             "event-buyer-ack-short-topic",
+		ContractID:     "CAKEWH7SJCXGV2MH2WZYIX3QDPTSSBQFXYVYBOWAGLNBBZMPLE2US6CS",
+		Ledger:         1013,
+		LedgerClosedAt: time.Now().Format(time.RFC3339),
+		Topic:          []string{encodeSymbol("buyer_listing_acknowledged")},
+		Value:          encodeScVal(xdr.ScVal{Type: xdr.ScValTypeScvVoid}),
+	}
+	if err := l.handleBuyerListingAcknowledged(ctx, db.Pool, event, time.Now().Unix()); err == nil {
+		t.Fatal("expected error for short topic, got nil")
 	}
 }
 

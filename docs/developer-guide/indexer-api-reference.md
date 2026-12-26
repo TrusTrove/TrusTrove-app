@@ -39,7 +39,7 @@ Both bounds are inclusive. A gap is cleared only by a successful backfill that c
 
 ## GET /metrics
 
-Prometheus-format metrics for the indexer service. No JWT required.
+Prometheus-format metrics for the indexer service. No JWT required. Webhook delivery timing is exposed as the histograms `trustrove_webhook_queue_age_seconds` and `trustrove_webhook_delivery_latency_seconds`, labelled only by `outcome` (`delivered`, `retried`, `dead_lettered`).
 
 ## Error responses
 
@@ -226,6 +226,24 @@ Requests a SEP-10 authentication challenge for a Stellar account. No JWT require
 }
 ```
 
+## GET /auth/session
+
+Returns the claims of the bearer token used for the request, so clients can
+show the signed-in address and expiry without decoding the JWT themselves.
+Requires `Authorization: Bearer <token>`; missing, malformed, tampered or
+expired tokens return `401`. The token is never echoed back.
+
+**Response:**
+
+```json
+{
+  "subject": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+  "issued_at": 1767225600,
+  "expiry": 1767312000,
+  "network": "Test SDF Network ; September 2015"
+}
+```
+
 ## POST /auth
 
 Exchanges a signed SEP-10 challenge transaction for a JWT. No JWT required.
@@ -316,6 +334,28 @@ Returns the most recent indexed Soroban events, newest first. No JWT required.
 
 `invoice_issuer` is resolved from the `invoices` table and is omitted when the
 event does not refer to an indexed invoice.
+
+## GET /backfill/jobs/:id
+
+Reports the durable state of a bounded backfill job. Every run of the `backfill` command (`go run ./cmd/backfill --from-ledger N --to-ledger M` from `indexer/`) records a row in `backfill_jobs`, updated as events are applied. Requires a bearer token. The endpoint only reads: it never launches, resumes or retries a job.
+
+```json
+{
+  "id": 3,
+  "from_ledger": 101,
+  "to_ledger": 200,
+  "current_ledger": 150,
+  "progress": 0.5,
+  "status": "running",
+  "completed": false,
+  "last_error": null,
+  "started_at": "2026-01-02T03:04:05Z",
+  "updated_at": "2026-01-02T03:05:00Z",
+  "completed_at": null
+}
+```
+
+`status` is `running`, `completed` or `failed`. `last_error` holds the (truncated) error of a failed run. `400` is returned for a non-positive or non-numeric id, `401` without a valid token and `404` for an unknown job.
 
 ## GET /pool/snapshots
 
