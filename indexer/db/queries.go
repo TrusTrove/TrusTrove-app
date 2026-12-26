@@ -19,6 +19,7 @@ type DbInvoice struct {
 	FaceValue            string  `json:"face_value"` // BigInt represented as string for JSON/SQL numeric safety
 	DiscountBps          int     `json:"discount_bps"`
 	FundedAmount         string  `json:"funded_amount"`
+	FundingAsset         string  `json:"funding_asset"`
 	DueDate              int64   `json:"due_date"`
 	Status               string  `json:"status"`
 	CreatedAt            int64   `json:"created_at"`
