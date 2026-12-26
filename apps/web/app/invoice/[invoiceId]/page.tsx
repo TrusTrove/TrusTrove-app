@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { Invoice } from "@/types";
 import { formatAmount } from "@/lib/assets";
+import { isValidInvoiceId } from "@/lib/invoice-id";
 import { parseInvoiceResponse } from "@/lib/parsers";
 import InvoiceDetailClient from "./InvoiceDetailClient";
 
@@ -18,10 +19,14 @@ const getIndexerApiUrl = () => {
 // and `parseInvoiceResponse` rebuilds the BigInt fields on the client.
 const fetchInvoiceRaw = cache(
   async (invoiceId: string): Promise<unknown | null> => {
+    if (!isValidInvoiceId(invoiceId)) return null;
     try {
-      const res = await fetch(`${getIndexerApiUrl()}/invoices/${invoiceId}`, {
-        cache: "no-store",
-      });
+      const res = await fetch(
+        `${getIndexerApiUrl()}/invoices/${encodeURIComponent(invoiceId)}`,
+        {
+          cache: "no-store",
+        },
+      );
       if (!res.ok) return null;
       return await res.json();
     } catch {
