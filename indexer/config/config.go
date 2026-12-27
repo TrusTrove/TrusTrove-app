@@ -30,6 +30,10 @@ const (
 	maxJWTExpiryHours = 720 // 30 days
 	minRateLimitRPS   = 1
 	maxRateLimitRPS   = 100_000
+	// Bounds for the invoice fee margin in basis points (issue #1407).
+	defaultInvoiceFeeMarginBps = 1500
+	minInvoiceFeeMarginBps     = 0
+	maxInvoiceFeeMarginBps     = 10_000
 	// minJWTSecretBytes is the minimum JWT secret length outside local
 	// development environments (issue #1428).
 	minJWTSecretBytes = 32
