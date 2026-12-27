@@ -11,12 +11,14 @@ in the protocol. This is a one-time step.
 
 ### Step 2 — Create the invoice
 
-The SME calls `invoice_contract.create()` with four pieces of information:
+The SME calls `invoice_contract.create()` with the invoice details:
 
 - Issuer address (the SME)
 - Buyer address
 - Face value in USDC
 - Due date
+- Funding asset contract address (the Stellar Asset Contract for the funding asset)
+- Optional document memo hash (a 32-byte commitment)
 
 The contract generates a unique invoice ID and stores the invoice on-chain with status
 `Created`. Nothing moves at this point.

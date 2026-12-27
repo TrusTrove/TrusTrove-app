@@ -34,13 +34,18 @@ create(
   issuer: Address,
   buyer: Address,
   face_value: u128,
-  due_date: u64
+  due_date: u64,
+  funding_asset: Address,
+  memo_hash: Option<BytesN<32>>
 ) -> BytesN<32>
 ```
 
 Creates an invoice on-chain. `face_value` is in USDC stroops (1 USDC = 10,000,000).
-`due_date` is a Unix timestamp in seconds. Both `issuer` and `buyer` must be
-registered in `registry_contract`. Returns a unique `invoice_id`.
+`due_date` is a Unix timestamp in seconds. `funding_asset` is the Stellar Asset
+Contract address (`C...`) for the asset that will fund the invoice. `memo_hash`
+is an optional 32-byte document commitment; SDK callers pass it as a 64-character
+hexadecimal string or omit it. Both `issuer` and `buyer` must be registered in
+`registry_contract`. Returns a unique `invoice_id`.
 
 ### list_for_financing
 

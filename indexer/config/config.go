@@ -30,6 +30,10 @@ const (
 	maxJWTExpiryHours = 720 // 30 days
 	minRateLimitRPS   = 1
 	maxRateLimitRPS   = 100_000
+	// Bounds for the invoice fee margin in basis points (issue #1407).
+	defaultInvoiceFeeMarginBps = 1500
+	minInvoiceFeeMarginBps     = 0
+	maxInvoiceFeeMarginBps     = 10_000
 	// minJWTSecretBytes is the minimum JWT secret length outside local
 	// development environments (issue #1428).
 	minJWTSecretBytes = 32
@@ -100,6 +104,7 @@ type Config struct {
 	NetworkPassphrase        string
 	RegistryContractID       string
 	InvoiceContractID        string
+	InvoiceFeeMarginBps      int
 	PoolContractID           string
 	EscrowContractID         string
 	USDCIssuer               string
@@ -299,6 +304,7 @@ func LoadConfig() (*Config, error) {
 	}
 
 	rateLimitRPS := boundedInt("RATE_LIMIT_RPS", 10, minRateLimitRPS, maxRateLimitRPS)
+	invoiceFeeMarginBps := boundedInt("INVOICE_FEE_MARGIN_BPS", defaultInvoiceFeeMarginBps, minInvoiceFeeMarginBps, maxInvoiceFeeMarginBps)
 
 	invoiceRateLimit := 5
 	if limitStr := os.Getenv("INVOICE_RATE_LIMIT"); limitStr != "" {
@@ -344,6 +350,7 @@ func LoadConfig() (*Config, error) {
 		NetworkPassphrase:        getRequired("NETWORK_PASSPHRASE"),
 		RegistryContractID:       getRequired("REGISTRY_CONTRACT_ID"),
 		InvoiceContractID:        getRequired("INVOICE_CONTRACT_ID"),
+		InvoiceFeeMarginBps:      invoiceFeeMarginBps,
 		PoolContractID:           getRequired("POOL_CONTRACT_ID"),
 		EscrowContractID:         getRequired("ESCROW_CONTRACT_ID"),
 		USDCIssuer:               getRequired("USDC_ISSUER"),

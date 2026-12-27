@@ -47,7 +47,7 @@
 | `SIGNER_PUBLIC_KEY`                      | Examples           | Public key for `sdk-quickstart`                                                             | `GD4D...`                                            |
 | `FRIENDBOT_URL`                          | Examples           | Friendbot URL for `sdk-quickstart`                                                          | `https://friendbot.stellar.org`                      |
 
-> **Note:** `INDEXER_POLL_INTERVAL_MS` (100-3600000), `JWT_EXPIRY_HOURS` (1-720) and `RATE_LIMIT_RPS` (1-100000) are validated at startup. A value that is not a whole number, or is outside the range, makes the indexer exit with an error naming the variable and the value; it is never silently replaced by the default. Leave the variable unset to use the default.
+> **Note:** `INDEXER_POLL_INTERVAL_MS` (100-3600000), `JWT_EXPIRY_HOURS` (1-720), `RATE_LIMIT_RPS` (1-100000) and `INVOICE_FEE_MARGIN_BPS` (0-10000) are validated at startup. A value that is not a whole number, or is outside the range, makes the indexer exit with an error naming the variable and the value; it is never silently replaced by the default. Leave the variable unset to use the default.
 
 > **Note:** `JWT_SECRET` must be at least 32 bytes when `APP_ENV` is not a development environment (`development`, `dev`, `test`, `local`). Generate one with `openssl rand -hex 32`. Outside those development values, `JWT_SECRET` and `SERVER_SEED` are required; startup fails unless both are set or `ALLOW_GENERATED_SECRETS=true` is set explicitly.
 
