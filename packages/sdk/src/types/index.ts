@@ -96,6 +96,19 @@ export interface Invoice {
 }
 
 /**
+ * Metadata for a funding asset supported by the pool contract, as reported by
+ * the contract's `get_asset_metadata` read.
+ */
+export interface AssetMetadata {
+  /** The funding asset's SAC token contract address (C... strkey). */
+  contractId: string;
+  /** Human-readable asset code, e.g. "USDC". */
+  code: string;
+  /** Number of decimals the asset uses on-chain (e.g. 7 for Stellar assets). */
+  decimals: number;
+}
+
+/**
  * Aggregated statistics and health metrics for the liquidity pool.
  */
 export interface PoolStats {

@@ -776,9 +776,11 @@ export interface CreateInvoiceOptions extends ApiRequestOptions {
  * @param buyer - The Stellar address of the invoice buyer.
  * @param faceValue - The invoice face value in stroops as a decimal string.
  * @param dueDate - Unix timestamp (seconds) when the invoice is due.
- * @param asset - The denomination asset; defaults to `"USDC"`.
- * @param options - Optional {@link CreateInvoiceOptions} (e.g. `{ signal }`,
- *   `documentHash`).
+ * @param asset - The denomination asset: an asset code (e.g. `"USDC"`) or,
+ *   when picked from the pool contract's supported-asset list, the funding
+ *   asset's SAC token contract address (a `C...` strkey). Defaults to `"USDC"`.
+ * @param options - Optional {@link ApiRequestOptions} (e.g. `{ signal }`
+ *   from a react-query `queryFn`, or a `timeoutMs` override).
  * @returns A promise resolving to:
  *   - `invoice_id` — `string` the new invoice's id.
  *   - `transaction_hash` — `string` hash of the on-chain creation transaction.
@@ -793,8 +795,8 @@ export async function createInvoice(
   buyer: string,
   faceValue: string,
   dueDate: number,
-  asset: AssetType = "USDC",
-  options?: CreateInvoiceOptions,
+  asset: string = "USDC",
+  options?: ApiRequestOptions,
 ): Promise<{ invoice_id: string; transaction_hash: string; status: string }> {
   const { documentHash, ...requestOptions } = options ?? {};
   // Keep the parameter for existing callers; the indexer defaults an omitted

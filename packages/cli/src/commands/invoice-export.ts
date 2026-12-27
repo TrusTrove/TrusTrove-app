@@ -10,6 +10,7 @@ import {
   rpcError,
 } from "../errors.js";
 import { parseInvoiceStatus } from "./list-invoices.js";
+import { getOrCreateCommandGroup } from "./parents.js";
 
 /** Page size used while walking the indexer. 100 is the API's maximum. */
 export const INVOICE_EXPORT_PAGE_SIZE = 100;
@@ -274,7 +275,11 @@ export async function exportInvoices(
  * code.
  */
 export function registerInvoiceExportCommand(program: Command): Command {
-  const invoice = program.command("invoice").description("Invoice commands");
+  const invoice = getOrCreateCommandGroup(
+    program,
+    "invoice",
+    "Invoice commands",
+  );
 
   return invoice
     .command("export")
