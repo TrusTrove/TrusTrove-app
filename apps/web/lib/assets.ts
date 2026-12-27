@@ -173,3 +173,54 @@ export function getAmountTooltipLabel(
   const issuerText = info.issuer ? `Issuer: ${info.issuer}` : "Issuer: Native";
   return `${formatted} | Asset: ${info.code} | ${issuerText} | Network: ${info.network} | Decimals: ${info.decimals}`;
 }
+
+/**
+ * One selectable funding-asset choice for the invoice form's picker.
+ *
+ * `value` is what creation sends: the asset's SAC token contract address when
+ * the choice came from the pool contract's supported-asset list, or the static
+ * asset code (USDC/XLM) when the static fallback is in use.
+ */
+export interface FundingAssetOption {
+  value: string;
+  label: string;
+  code: string;
+}
+
+/**
+ * Maps contract-reported funding assets ({@link AssetMetadata} from the pool
+ * contract's `get_asset_metadata` read) to picker options.
+ *
+ * Entries without a contract address are skipped, and duplicate contract
+ * addresses collapse to the first occurrence, so the picker lists exactly the
+ * contract's supported assets even if a metadata read returned repeats. A
+ * missing code falls back to "ASSET" so the option still renders a label.
+ */
+export function toFundingAssetOptions(
+  assets: Array<{
+    contractId: string;
+    code: string;
+    decimals?: number;
+  }>,
+): FundingAssetOption[] {
+  const seen = new Set<string>();
+  const options: FundingAssetOption[] = [];
+  for (const asset of assets) {
+    const contractId = (asset.contractId ?? "").trim();
+    if (!contractId || seen.has(contractId)) continue;
+    seen.add(contractId);
+    const code = (asset.code ?? "").trim() || "ASSET";
+    options.push({ value: contractId, label: code, code });
+  }
+  return options;
+}
+
+/**
+ * Maps an asset code to the closest static {@link AssetType}, used for the
+ * display-only amount suffixes (AmountInput) when the selected funding asset
+ * came from the contract's dynamic list. Anything that is not XLM displays as
+ * the USDC-styled variant, matching the form's pre-existing default.
+ */
+export function displayAssetTypeForCode(code: string | undefined): AssetType {
+  return code === "XLM" ? "XLM" : "USDC";
+}

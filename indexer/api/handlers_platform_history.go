@@ -16,14 +16,29 @@ func (h *APIHandler) HandleGetInvoicesByDocumentHash(w http.ResponseWriter, r *h
 		return
 	}
 
+	// IDs are returned as bare 64-character hex by default so they can be
+	// passed straight to /invoices/{id}. The legacy 0x-prefixed form remains
+	// available through ?format=0x for existing callers.
+	legacyPrefix := false
+	if format := r.URL.Query().Get("format"); format != "" {
+		if format != "0x" {
+			http.Error(w, "invalid format parameter: supported value is 0x", http.StatusBadRequest)
+			return
+		}
+		legacyPrefix = true
+	}
+
 	ids, err := h.getInvoiceIDsByDocumentHashFn(r.Context(), documentHash)
 	if err != nil {
 		internalError(w, r, "failed to get invoices by document hash", err)
 		return
 	}
 	for i, id := range ids {
-		if !strings.HasPrefix(id, "0x") {
-			ids[i] = "0x" + id
+		bare := strings.TrimPrefix(id, "0x")
+		if legacyPrefix {
+			ids[i] = "0x" + bare
+		} else {
+			ids[i] = bare
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string][]string{"invoiceIds": ids})

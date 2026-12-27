@@ -93,6 +93,8 @@ Command coverage: `pnpm build` builds SDK, SDK React, CLI, and web; `pnpm test` 
 
    `--env-file` supplies the web image's `NEXT_PUBLIC_*` build args, and the same file is loaded into the `indexer` and `web` containers via `env_file`.
 
+   The `indexer` service declares a Compose healthcheck that probes `GET /health` (mirroring the one baked into `indexer/Dockerfile`), and the `web` service waits on it with `depends_on.indexer.condition: service_healthy`. `docker compose up` therefore starts the web app only after the indexer has applied its migrations and is serving the API, so the first page loads never race a half-started indexer.
+
 3. Open [http://localhost:3000](http://localhost:3000). The indexer API listens on [http://localhost:8080](http://localhost:8080) and serves `/health`.
 
 Useful commands:

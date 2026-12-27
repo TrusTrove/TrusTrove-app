@@ -19,6 +19,7 @@ type DbInvoice struct {
 	FaceValue            string  `json:"face_value"` // BigInt represented as string for JSON/SQL numeric safety
 	DiscountBps          int     `json:"discount_bps"`
 	FundedAmount         string  `json:"funded_amount"`
+	FundingAsset         string  `json:"funding_asset"`
 	DueDate              int64   `json:"due_date"`
 	Status               string  `json:"status"`
 	CreatedAt            int64   `json:"created_at"`
@@ -258,7 +259,7 @@ func InsertInvoice(ctx context.Context, q Querier, inv *DbInvoice) (bool, error)
 
 func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, error) {
 	query := `
-		SELECT id, issuer, buyer, face_value, discount_bps, funded_amount, due_date, status, created_at,
+		SELECT id, issuer, buyer, face_value, discount_bps, funded_amount, funding_asset, due_date, status, created_at,
 			funded_at, shipped_at, issuer_confirmed, buyer_confirmed, buyer_confirmed_at, repaid_at,
 			attestation_agent_id, risk_score_bps, evidence_hash, attested_at,
 			delivery_evidence_hash, buyer_acknowledged_at
@@ -266,7 +267,7 @@ func GetInvoiceByID(ctx context.Context, q Querier, id string) (*DbInvoice, erro
 	`
 	var inv DbInvoice
 	err := q.QueryRow(ctx, query, id).Scan(
-		&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount,
+		&inv.ID, &inv.Issuer, &inv.Buyer, &inv.FaceValue, &inv.DiscountBps, &inv.FundedAmount, &inv.FundingAsset,
 		&inv.DueDate, &inv.Status, &inv.CreatedAt, &inv.FundedAt, &inv.ShippedAt,
 		&inv.IssuerConfirmed, &inv.BuyerConfirmed, &inv.BuyerConfirmedAt, &inv.RepaidAt,
 		&inv.AttestationAgentID, &inv.RiskScoreBps, &inv.EvidenceHash, &inv.AttestedAt,

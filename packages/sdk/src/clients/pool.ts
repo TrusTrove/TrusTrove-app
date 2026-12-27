@@ -5,7 +5,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { BaseContractClient } from "../base.js";
-import { LPPosition, PoolStats } from "../types/index.js";
+import { AssetMetadata, LPPosition, PoolStats } from "../types/index.js";
 import { parsePoolStats, parseLPPosition } from "../types/schemas.js";
 
 export class PoolClient extends BaseContractClient {
@@ -176,6 +176,67 @@ export class PoolClient extends BaseContractClient {
       args,
       signerPublicKey,
       (val) => Number(scValToNative(val) || 0),
+    );
+  }
+
+  /**
+   * Lists the funding assets the pool contract currently supports
+   * (read-only). Mirrors the contract's `get_supported_assets`, whose entries
+   * are the SAC token contract addresses added through `add_supported_asset`.
+   *
+   * @param signerPublicKey - The public key used to simulate the read call.
+   * @returns The supported funding assets' contract addresses, or an empty
+   *   array when the contract reports none.
+   * @throws If the simulation fails or the return value cannot be parsed.
+   */
+  async getSupportedAssets(signerPublicKey: string): Promise<string[]> {
+    const args: xdr.ScVal[] = [];
+    return this.readContract(
+      "get_supported_assets",
+      args,
+      signerPublicKey,
+      (val) => {
+        const native = scValToNative(val);
+        if (!Array.isArray(native)) return [];
+        return native.map((entry) => String(entry));
+      },
+    );
+  }
+
+  /**
+   * Reads one supported funding asset's metadata from the pool contract
+   * (read-only). Mirrors the contract's `get_asset_metadata`.
+   *
+   * @param assetContractId - The funding asset's SAC token contract address (C... strkey).
+   * @param signerPublicKey - The public key used to simulate the read call.
+   * @returns The asset's {@link AssetMetadata}: contract address, code, and decimals.
+   * @throws If the address is invalid, the simulation fails, or the return
+   *   value cannot be parsed.
+   */
+  async getAssetMetadata(
+    assetContractId: string,
+    signerPublicKey: string,
+  ): Promise<AssetMetadata> {
+    const args = [new Address(assetContractId).toScVal()];
+    return this.readContract(
+      "get_asset_metadata",
+      args,
+      signerPublicKey,
+      (val) => {
+        const native = scValToNative(val);
+        const record =
+          native && typeof native === "object"
+            ? (native as Record<string, unknown>)
+            : {};
+        const rawCode = record.code ?? record.symbol;
+        const code = typeof rawCode === "string" && rawCode ? rawCode : "ASSET";
+        const rawDecimals = Number(record.decimals ?? 7);
+        const decimals =
+          Number.isFinite(rawDecimals) && rawDecimals >= 0
+            ? Math.trunc(rawDecimals)
+            : 7;
+        return { contractId: assetContractId, code, decimals };
+      },
     );
   }
 }
