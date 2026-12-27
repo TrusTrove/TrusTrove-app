@@ -6,7 +6,6 @@ import { parseInvoiceResponse } from "@/lib/parsers";
 // lib/retry.ts, which deliberately has no imports, so this stays one-way.
 import { TRANSIENT_HTTP_STATUSES } from "@/lib/retry";
 import {
-  AssetType,
   Invoice,
   PoolStats,
   LPPosition,
@@ -796,12 +795,9 @@ export async function createInvoice(
   faceValue: string,
   dueDate: number,
   asset: string = "USDC",
-  options?: ApiRequestOptions,
+  options?: CreateInvoiceOptions,
 ): Promise<{ invoice_id: string; transaction_hash: string; status: string }> {
   const { documentHash, ...requestOptions } = options ?? {};
-  // Keep the parameter for existing callers; the indexer defaults an omitted
-  // funding asset to the configured USDC SAC.
-  void asset;
 
   const prepared = await apiFetch<PreparedInvoice>("/invoices", {
     ...requestOptions,
@@ -810,6 +806,8 @@ export async function createInvoice(
       buyer,
       face_value: faceValue,
       due_date: dueDate,
+      asset,
+      funding_asset: asset,
       ...(documentHash ? { document_hash: documentHash } : {}),
     }),
   });

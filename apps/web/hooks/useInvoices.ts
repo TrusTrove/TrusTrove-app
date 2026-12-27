@@ -238,6 +238,7 @@ export function useInvoiceActions() {
       faceValue: string;
       dueDate: number;
       asset?: string;
+      documentHash?: string;
     }) => {
       return documentHash
         ? createInvoice(buyer, faceValue, dueDate, asset, { documentHash })
