@@ -98,6 +98,47 @@ paths:
                     max_ledger_lag: 100
                     ledger_lag: 450
 
+  /diagnostics:
+    get:
+      tags: [Health]
+      summary: Operator component diagnostics
+      description: |
+        Operator-only. Reports per-component status (database, rpc, listener), the last processed ledger,
+        the age of the oldest due pending webhook delivery, and the webhook retention job state.
+        Requires `Authorization: Bearer <OPERATOR_TOKEN>`; when `OPERATOR_TOKEN` is not configured the
+        endpoint rejects every request. Responses never contain secrets, URLs or raw error text.
+        Use `component` to restrict which component statuses are returned.
+      security:
+        - operatorAuth: []
+      parameters:
+        - name: component
+          in: query
+          required: false
+          description: Limit components returned. Comma-separated or repeated; one of `database`, `rpc`, `listener`.
+          schema:
+            type: string
+            example: database,listener
+      responses:
+        "200":
+          description: Diagnostics snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Diagnostics"
+              examples:
+                healthy:
+                  value:
+                    components: { database: ok, rpc: ok, listener: ok }
+                    last_processed_ledger: 4242
+                    queue_age_seconds: 0
+                    webhook_retention: { enabled: true, retention_days: 30, last_run_at: "2026-01-01T00:00:00Z", last_deleted: 12, last_error: null }
+        "400":
+          description: Unknown `component` value
+        "401":
+          description: Missing or invalid operator token
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /ledger-gaps:
     get:
       tags: [Health]
@@ -179,6 +220,36 @@ paths:
           $ref: "#/components/responses/EnvelopeBadRequest"
         "401":
           $ref: "#/components/responses/EnvelopeUnauthorized"
+
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Introspect the current bearer token
+      description: >-
+        Returns the subject (Stellar address), issued-at time, expiry and
+        network of the bearer token used for the request, so clients do not have
+        to decode untrusted claims themselves. Missing, malformed, tampered and
+        expired tokens return 401. The token itself is never echoed back.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Validated token claims
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+              examples:
+                session:
+                  value:
+                    subject: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+                    issued_at: 1767225600
+                    expiry: 1767312000
+                    network: Test SDF Network ; September 2015
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /events:
     get:
@@ -275,16 +346,20 @@ paths:
       tags: [Invoices]
       summary: Export issuer invoices as CSV
       description: >-
-        Authenticated export of invoices owned by the caller's issuer address.
-        The export is not paginated and applies the same documented filters as
-        the list endpoint. Formula-leading cell values are escaped to reduce CSV
-        injection risk in spreadsheet clients.
+        Authenticated streaming export of invoices owned by the caller's issuer
+        address. Rows are streamed with keyset pagination so memory stays flat
+        for any book size, and each row includes the `funding_asset` column.
+        Applies the same documented filters as the list endpoint plus an
+        optional inclusive `created_at` range (`from`/`to`). Formula-leading
+        cell values are escaped to reduce CSV injection risk in spreadsheet
+        clients.
       security:
         - bearerAuth: []
       parameters:
         - name: status
           in: query
           required: false
+          description: Exact status filter. An unknown value returns 400 listing the valid values.
           schema:
             type: string
             enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
@@ -294,6 +369,22 @@ paths:
           schema:
             type: string
             pattern: "^C[A-Z2-7]{55}$"
+        - name: from
+          in: query
+          required: false
+          description: Only include invoices with `created_at >= from` (inclusive, Unix seconds).
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: to
+          in: query
+          required: false
+          description: Only include invoices with `created_at <= to` (inclusive, Unix seconds). Must be greater than or equal to `from` when both are set.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
       responses:
         '200':
           description: CSV export
@@ -319,6 +410,7 @@ paths:
         - name: status
           in: query
           required: false
+          description: Exact status filter. An unknown value returns 400 listing the valid values.
           schema:
             type: string
             enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
@@ -483,7 +575,10 @@ paths:
     get:
       tags: [Invoices]
       summary: Find invoices by document hash
-      description: Returns every invoice ID associated with an exact SHA-256 document hash for Underwrite duplicate checks.
+      description: >-
+        Returns every invoice ID associated with an exact SHA-256 document hash
+        for Underwrite duplicate checks. IDs are bare 64-character hexadecimal
+        so they can be passed straight to `/invoices/{id}`.
       security: []
       parameters:
         - name: hash
@@ -493,6 +588,16 @@ paths:
             type: string
             pattern: "^[0-9a-f]{64}$"
           example: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        - name: format
+          in: query
+          required: false
+          deprecated: true
+          description: >-
+            Set to `0x` to restore the legacy `0x`-prefixed invoice IDs. This
+            compatibility option is deprecated; use the default bare hex.
+          schema:
+            type: string
+            enum: ["0x"]
       responses:
         "200":
           description: Matching invoice IDs. The array is empty when there is no match.
@@ -501,7 +606,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DocumentHashMatches"
               example:
-                invoiceIds: ["0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
+                invoiceIds: ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]
         "400":
           $ref: "#/components/responses/BadRequest"
 
@@ -740,6 +845,11 @@ paths:
         `trustrove_webhook_delivery_latency_seconds` (enqueue to attempt end),
         both labelled only by `outcome` (`delivered`, `retried`,
         `dead_lettered`); subscription URLs and secrets are never used as labels.
+        Request durations are exposed per route as
+        `trustrove_http_route_request_duration_seconds` with the bounded labels
+        `method` (standard verbs, otherwise `OTHER`), `route` (the matched route
+        template such as `/invoices/{id}`, or `unmatched`; never the raw path)
+        and `status` (response code).
       security: []
       responses:
         "200":
@@ -801,8 +911,11 @@ paths:
           schema:
             type: integer
             default: 100
+            minimum: 1
             maximum: 500
-          description: Maximum number of snapshots to return
+          description: >-
+            Maximum number of snapshots to return. A non-numeric value or one
+            below 1 returns 400; values above 500 are clamped to 500.
         - name: period
           in: query
           required: false
@@ -1029,9 +1142,19 @@ paths:
                   type: array
                   items:
                     type: string
+                ordered_delivery:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Opt in to in-order delivery. The subscription's events are
+                    sent one at a time in indexed order and a failing delivery
+                    is retried before any later one is attempted; other
+                    subscriptions are not blocked.
       responses:
         '201':
-          description: Webhook created
+          description: >-
+            Webhook created. It is unverified (`verified: false`) and receives
+            no deliveries until `POST /webhooks/{id}/verify` succeeds.
     get:
       tags: [Webhooks]
       summary: List webhook subscriptions
@@ -1039,7 +1162,8 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: List of webhooks
+          description: >-
+            List of webhooks, each with `ordered_delivery` and `verified`.
   /webhooks/{id}:
     delete:
       tags: [Webhooks]
@@ -1155,6 +1279,8 @@ paths:
       responses:
         '202':
           description: Test delivery queued
+        '409':
+          description: The destination is not verified yet (see `POST /webhooks/{id}/verify`)
           content:
             application/json:
               schema:
@@ -1171,6 +1297,59 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         '404':
           $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/RateLimited"
+  /webhooks/{id}/verify:
+    post:
+      tags: [Webhooks]
+      summary: Prove ownership of a webhook destination
+      description: >-
+        Sends a JSON body with `type` (`webhook.verification`),
+        `subscription_id` and `challenge` to the destination URL (5 second
+        timeout, redirects are not followed). The destination must answer 2xx
+        with JSON `{"challenge": "<the same token>"}`. The token is random,
+        stored server side and never returned by the API, so only the party
+        that controls the destination can complete the check. Unverified
+        subscriptions receive no deliveries and cannot queue test events (409).
+        Calling this on a verified subscription is a no-op.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Destination verified
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  verified: { type: boolean }
+                required: [id, verified]
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '422':
+          description: The destination did not echo the challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  verified: { type: boolean }
+                  error: { type: string }
+                  detail: { type: string }
+                required: [id, verified, error]
         '429':
           $ref: "#/components/responses/RateLimited"
   /webhooks/{id}/deliveries/{deliveryId}/retry:
@@ -1268,6 +1447,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    operatorAuth:
+      type: http
+      scheme: bearer
+      description: Static operator token configured through OPERATOR_TOKEN.
 
   headers:
     XIndexerLedger:
@@ -1440,6 +1623,34 @@ components:
         to_ledger:
           type: integer
           format: int32
+    Diagnostics:
+      type: object
+      required: [components, last_processed_ledger, queue_age_seconds, webhook_retention]
+      properties:
+        components:
+          type: object
+          description: Status per requested component.
+          properties:
+            database: { type: string, enum: [ok, down] }
+            rpc: { type: string, enum: [ok, degraded, unknown] }
+            listener: { type: string, enum: [ok, down] }
+        last_processed_ledger:
+          type: integer
+          nullable: true
+          description: Latest ledger the indexer processed; null if it could not be read.
+        queue_age_seconds:
+          type: integer
+          nullable: true
+          description: Age of the oldest due pending webhook delivery; 0 when none are waiting.
+        webhook_retention:
+          type: object
+          required: [enabled, retention_days]
+          properties:
+            enabled: { type: boolean }
+            retention_days: { type: integer, description: "Terminal delivery rows older than this are deleted; 0 when disabled." }
+            last_run_at: { type: string, format: date-time, nullable: true }
+            last_deleted: { type: integer, format: int64, nullable: true, description: Rows deleted in the last successful run. }
+            last_error: { type: string, nullable: true }
     LedgerGaps:
       type: object
       required: [gap_count, gaps]
@@ -1481,6 +1692,25 @@ components:
         expires_in:
           type: integer
       required: [token, expires_in]
+
+    AuthSessionResponse:
+      type: object
+      properties:
+        subject:
+          type: string
+          description: Stellar address the token was issued to.
+        issued_at:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token was issued; 0 if the claim is absent.
+        expiry:
+          type: integer
+          format: int64
+          description: Unix time (seconds) the token expires; 0 if the claim is absent.
+        network:
+          type: string
+          description: Network passphrase the indexer is configured for.
+      required: [subject, issued_at, expiry, network]
 
     WebhookDeliveryAttempt:
       type: object
@@ -1628,7 +1858,7 @@ components:
           type: array
           items:
             type: string
-            pattern: "^0x[0-9a-fA-F]{64}$"
+            pattern: "^[0-9a-f]{64}$"
       required: [invoiceIds]
 
     PartyHistory:
@@ -1692,11 +1922,18 @@ components:
           type: integer
         funded_amount:
           type: string
+        funding_asset:
+          type: string
+          description: Funding asset contract ID (C...) for the invoice.
         due_date:
           type: integer
           format: int64
         status:
           type: string
+          description: >-
+            Lifecycle state. The indexer database enforces this exact set with the
+            `invoices_status_check` constraint, so no other value is ever persisted.
+            Migration 031 logs any pre-existing rows outside this set.
           enum: [Created, Listed, Funded, Active, Confirmed, Repaid, Defaulted]
         created_at:
           type: integer
@@ -1734,6 +1971,15 @@ components:
           type: integer
           format: int64
           nullable: true
+        delivery_evidence_hash:
+          type: string
+          nullable: true
+          description: Hexadecimal BytesN<32> delivery evidence hash recorded after shipment.
+        buyer_acknowledged_at:
+          type: integer
+          format: int64
+          nullable: true
+          description: Ledger close time when the buyer acknowledged the invoice for listing.
       required: [id, issuer, buyer, face_value, due_date, status]
 
     PaginatedInvoices:

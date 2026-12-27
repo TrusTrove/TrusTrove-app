@@ -21,7 +21,7 @@ func TestHandleCreateWebhook(t *testing.T) {
 	// Mock DB function
 	origCreate := createWebhookSub
 	defer func() { createWebhookSub = origCreate }()
-	createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string) (WebhookSubscription, error) {
+	createWebhookSub = func(ctx context.Context, userAddr, u, secret string, eventTypes []string, ordered bool) (WebhookSubscription, error) {
 		return WebhookSubscription{
 			ID:          uuid.MustParse("00000000-0000-0000-0000-000000000001"),
 			UserAddress: userAddr,
@@ -38,15 +38,15 @@ func TestHandleCreateWebhook(t *testing.T) {
 		withAddr   bool
 		wantStatus int
 	}{
-		{"missing address", `{"url":"https://example.com","event_types":["all"]}`, false, http.StatusUnauthorized},
+		{"missing address", `{"url":"https://example.com","event_types":["invoice.created"]}`, false, http.StatusUnauthorized},
 		{"invalid json", `{url:bad}`, true, http.StatusBadRequest},
-		{"unknown field", `{"url":"https://example.com/webhook","event_types":["all"],"extra":"x"}`, true, http.StatusBadRequest},
-		{"missing url", `{"event_types":["all"]}`, true, http.StatusBadRequest},
+		{"unknown field", `{"url":"https://example.com/webhook","event_types":["invoice.created"],"extra":"x"}`, true, http.StatusBadRequest},
+		{"missing url", `{"event_types":["invoice.created"]}`, true, http.StatusBadRequest},
 		{"missing event_types", `{"url":"https://example.com"}`, true, http.StatusBadRequest},
-		{"unsafe url - localhost", `{"url":"http://127.0.0.1/test","event_types":["all"]}`, true, http.StatusBadRequest},
-		{"unsafe url - private ip", `{"url":"http://10.0.0.1/test","event_types":["all"]}`, true, http.StatusBadRequest},
-		{"unsafe url - wrong scheme", `{"url":"ftp://example.com/test","event_types":["all"]}`, true, http.StatusBadRequest},
-		{"valid url", `{"url":"https://example.com/webhook","event_types":["all"]}`, true, http.StatusCreated},
+		{"unsafe url - localhost", `{"url":"http://127.0.0.1/test","event_types":["invoice.created"]}`, true, http.StatusBadRequest},
+		{"unsafe url - private ip", `{"url":"http://10.0.0.1/test","event_types":["invoice.created"]}`, true, http.StatusBadRequest},
+		{"unsafe url - wrong scheme", `{"url":"ftp://example.com/test","event_types":["invoice.created"]}`, true, http.StatusBadRequest},
+		{"valid url", `{"url":"https://example.com/webhook","event_types":["invoice.created"]}`, true, http.StatusCreated},
 	}
 
 	for _, tt := range tests {
@@ -70,7 +70,7 @@ func TestHandleCreateWebhook(t *testing.T) {
 func TestHandleCreateWebhook_OversizedBody(t *testing.T) {
 	h := newTestHandler(t)
 
-	body := `{"url":"https://example.com/webhook","event_types":["all"],"padding":"` +
+	body := `{"url":"https://example.com/webhook","event_types":["invoice.created"],"padding":"` +
 		strings.Repeat("A", int(maxCreateWebhookBodyBytes)) + `"}`
 	req := httptest.NewRequest(http.MethodPost, "/webhooks", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -96,7 +96,7 @@ func TestHandleGetWebhooks(t *testing.T) {
 				ID:          uuid.MustParse("00000000-0000-0000-0000-000000000001"),
 				UserAddress: userAddr,
 				URL:         "https://example.com",
-				EventTypes:  []string{"all"},
+				EventTypes:  []string{"invoice.created"},
 			},
 		}, nil
 	}
@@ -332,7 +332,8 @@ func TestHandleTestWebhook(t *testing.T) {
 	id := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	getWebhookSubByOwner = func(ctx context.Context, gotID uuid.UUID, userAddr string) (*db.WebhookSubscription, bool, error) {
 		if gotID == id && userAddr == "GADDR..." {
-			return &db.WebhookSubscription{ID: id, Active: true}, true, nil
+			verified := time.Now()
+			return &db.WebhookSubscription{ID: id, Active: true, VerifiedAt: &verified}, true, nil
 		}
 		return nil, false, nil
 	}

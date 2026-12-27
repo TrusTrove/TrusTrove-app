@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { useInvoiceActions } from "@/hooks/useInvoices";
+import { useSupportedAssets } from "@/hooks/useSupportedAssets";
 import { Button } from "@/components/ui/button";
 import { ShieldAlert, PlusCircle } from "lucide-react";
 import type { AssetType } from "@/types";
-import { ASSET_OPTIONS } from "@/lib/assets";
+import { displayAssetTypeForCode } from "@/lib/assets";
 import { AmountInput } from "@/components/shared/AmountInput";
 import { useWalletStore } from "@/store/wallet";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -49,6 +50,7 @@ async function cancelCreatedInvoice(invoiceId: string) {
 export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   const { createInvoice, isCreating, listInvoice } = useInvoiceActions();
   const address = useWalletStore((s) => s.address);
+  const { options: assetOptions } = useSupportedAssets();
 
   // Stable, unique ids so the labels/helper text are programmatically linked
   // to their controls instead of relying on placeholders (#998).
@@ -61,6 +63,12 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
   const [buyer, setBuyer] = useState("");
   const [faceValue, setFaceValue] = useState("");
   const [asset, setAsset] = useState<AssetType>("USDC");
+  /**
+   * The value sent to creation: the selected funding asset's SAC contract
+   * address when the choice came from the contract's supported-asset list,
+   * or the static asset code for the fallback options.
+   */
+  const [fundingAsset, setFundingAsset] = useState<string>("USDC");
   const [dueDate, setDueDate] = useState("");
   const [documentFingerprint, setDocumentFingerprint] = useState("");
   const [discountBps, setDiscountBps] = useState(200);
@@ -93,6 +101,17 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
     () => Number(payoutStroops) / 10_000_000,
     [payoutStroops],
   );
+
+  // Once the contract-backed list arrives (or the fallback resolves), keep the
+  // selection pointing at a real option: the effect adopts the first option
+  // when the current value is not among the loaded ones.
+  useEffect(() => {
+    if (assetOptions.length === 0) return;
+    if (!assetOptions.some((option) => option.value === fundingAsset)) {
+      setFundingAsset(assetOptions[0].value);
+      setAsset(displayAssetTypeForCode(assetOptions[0].code));
+    }
+  }, [assetOptions, fundingAsset]);
 
   const handleNextStep = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -164,7 +183,7 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
         buyer,
         faceValue: faceValueStroops,
         dueDate: dueDateTimestamp,
-        asset,
+        asset: fundingAsset,
       });
 
       createdInvoiceId = response.invoice_id || null;
@@ -332,11 +351,18 @@ export function InvoiceForm({ onSuccess }: InvoiceFormProps) {
               </label>
               <select
                 id={assetId}
-                value={asset}
-                onChange={(event) => setAsset(event.target.value as AssetType)}
+                value={fundingAsset}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setFundingAsset(value);
+                  const chosen = assetOptions.find(
+                    (option) => option.value === value,
+                  );
+                  setAsset(displayAssetTypeForCode(chosen?.code));
+                }}
                 className="w-full bg-[#080c10] border border-border rounded px-3 py-2.5 text-white text-xs font-mono min-h-[44px]"
               >
-                {ASSET_OPTIONS.map((option) => (
+                {assetOptions.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>

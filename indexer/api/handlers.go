@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"trusttrove/indexer/auth"
 	"trusttrove/indexer/config"
 	"trusttrove/indexer/db"
 	"trusttrove/indexer/soroban"
@@ -31,6 +32,7 @@ type APIHandler struct {
 	respCache       *TTLCache
 	listenerHealth  *ListenerHealth
 	dbHealthChecker func(context.Context) error
+	nonceStore      auth.NonceStore
 
 	// dependency-injectable storage and contract readers. Defaults are wired
 	// in NewAPIHandler so production behavior is unchanged; tests in this
@@ -51,7 +53,7 @@ type APIHandler struct {
 	storeInvoiceDocumentHashFn    func(context.Context, string, string) error
 	getInvoiceIDsByDocumentHashFn func(context.Context, string) ([]string, error)
 	getPartyHistoryFn             func(context.Context, string, int64) (*db.PartyHistory, error)
-	exportInvoicesForIssuerFn     func(context.Context, string, string, string) ([]*db.DbInvoice, error)
+	exportInvoicesPageFn          func(context.Context, string, string, string, int64, int64, *db.InvoiceCursor, int) ([]*db.DbInvoice, string, error)
 	getIssuerAgingFn              func(context.Context, string, int64) (*db.ReceivablesAgingSummary, error)
 	getPoolExposureByBuyerFn      func(context.Context, int64) (*db.BuyerExposureResponse, error)
 	getPoolMaturityLadderFn       func(context.Context, int64) (*db.MaturityLadderResponse, error)
@@ -64,12 +66,17 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid server seed: %w", err)
 	}
+	nonceStore := auth.NonceStore(auth.NewMemoryNonceStore())
+	if cfg.AuthNonceStore == "postgres" {
+		nonceStore = auth.NewPostgresNonceStore(db.Pool)
+	}
 	h := &APIHandler{
 		cfg:             cfg,
 		serverKP:        kp,
 		respCache:       NewTTLCache(),
 		listenerHealth:  NewListenerHealth(time.Duration(cfg.IndexerPollIntervalMs) * time.Millisecond),
 		dbHealthChecker: defaultDBHealthChecker,
+		nonceStore:      nonceStore,
 		getInvoiceByIDFn: func(ctx context.Context, id string) (*db.DbInvoice, error) {
 			return db.GetInvoiceByID(ctx, db.Pool, id)
 		},
@@ -95,7 +102,7 @@ func NewAPIHandler(cfg *config.Config) (*APIHandler, error) {
 		getPartyHistoryFn: func(ctx context.Context, address string, now int64) (*db.PartyHistory, error) {
 			return db.GetPartyHistory(ctx, db.Pool, address, now)
 		},
-		exportInvoicesForIssuerFn: exportInvoicesForIssuerFn,
+		exportInvoicesPageFn: db.GetInvoicesCursor,
 		getIssuerAgingFn: func(ctx context.Context, issuer string, asOf int64) (*db.ReceivablesAgingSummary, error) {
 			return db.GetIssuerReceivablesAging(ctx, db.Pool, issuer, asOf)
 		},

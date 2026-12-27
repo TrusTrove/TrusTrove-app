@@ -47,6 +47,9 @@ auditConfig:
     # Package: axios (high: prototype pollution gadget in toFormData options)
     # Reason: transitive dependency; workspace override pins >=1.21.0 <2 (resolved 1.23.0) and app does not pass untrusted option objects to axios.toFormData. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-x97p-jq2g-jp4f
+    # Package: axios (high: prototype-polluted unsubscribe causes uncaught exception in fetch signal cleanup)
+    # Reason: transitive dependency via feaxios/@stellar/stellar-sdk; workspace override pins >=1.20.0 <2 (resolved 1.20.0) and app code does not pass untrusted AbortSignal/unsubscribe handlers to axios. Owner: maintainers; Review-by: 2027-02-21
+    - GHSA-6746-99mh-37fc
     # Package: braces (build-time only via tailwindcss/fast-glob/chokidar/micromatch)
     # Reason: no patched release available yet; build-time tooling only, not shipped in runtime bundle. Owner: maintainers; Review-by: 2027-02-21
     - GHSA-vfj7-8cjw-p6xm
@@ -99,7 +102,7 @@ overrides:
   toml: ">=5.0.1 <6"
   # Package: dompurify — overrides dompurify via jspdf to fixed >=3.5.0 (GHSA-cg2g-xh64-v4q7, GHSA-hrxw-jjj6-2g2j). Owner: maintainers; Review-by: 2027-02-21
   dompurify: ">=3.5.0 <4"
-  # Package: axios (resolved 1.23.0) — security patch floor (GHSA-6746-99mh-37fc) for transitive axios via feaxios/@stellar/stellar-sdk. Owner: maintainers; Review-by: 2027-02-21
+  # Package: axios (patched >=1.21.0, resolved 1.23.0) — security patch floor for transitive axios via feaxios/@stellar/stellar-sdk. Owner: maintainers; Review-by: 2027-02-21
   axios: ">=1.21.0 <2"
   # Package: follow-redirects (resolved 1.16.2) — security patch floor (see commit 7be1dd5) for transitive axios/http clients. Owner: maintainers; Review-by: 2027-02-21
   follow-redirects: ">=1.16.2 <2"

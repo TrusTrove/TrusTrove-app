@@ -1119,6 +1119,56 @@ func TestCheckpoint(t *testing.T) {
 	}
 }
 
+func TestFinalizedLedgerCheckpoint(t *testing.T) {
+	skipIfNoDB(t)
+
+	ctx := context.Background()
+	originalLedger, originalHash, err := GetFinalizedLedger(ctx)
+	if err != nil {
+		t.Fatalf("GetFinalizedLedger (baseline): %v", err)
+	}
+	t.Cleanup(func() {
+		if Pool != nil {
+			_ = UpsertFinalizedLedger(ctx, originalLedger, originalHash)
+		}
+	})
+
+	if err := UpsertFinalizedLedger(ctx, 123, "hash-123"); err != nil {
+		t.Fatalf("UpsertFinalizedLedger: %v", err)
+	}
+	ledger, hash, err := GetFinalizedLedger(ctx)
+	if err != nil {
+		t.Fatalf("GetFinalizedLedger: %v", err)
+	}
+	if ledger != 123 || hash != "hash-123" {
+		t.Errorf("GetFinalizedLedger = (%d, %q), want (123, hash-123)", ledger, hash)
+	}
+
+	// An update must replace both values while preserving the checkpoint
+	// value stored in the same row.
+	checkpoint, err := GetCheckpoint(ctx)
+	if err != nil {
+		t.Fatalf("GetCheckpoint before update: %v", err)
+	}
+	if err := UpsertFinalizedLedger(ctx, 124, "hash-124"); err != nil {
+		t.Fatalf("UpsertFinalizedLedger (update): %v", err)
+	}
+	ledger, hash, err = GetFinalizedLedger(ctx)
+	if err != nil {
+		t.Fatalf("GetFinalizedLedger after update: %v", err)
+	}
+	if ledger != 124 || hash != "hash-124" {
+		t.Errorf("GetFinalizedLedger after update = (%d, %q), want (124, hash-124)", ledger, hash)
+	}
+	checkpointAfter, err := GetCheckpoint(ctx)
+	if err != nil {
+		t.Fatalf("GetCheckpoint after update: %v", err)
+	}
+	if checkpointAfter != checkpoint {
+		t.Errorf("checkpoint value changed from %d to %d while updating the finalized hash", checkpoint, checkpointAfter)
+	}
+}
+
 func TestUpdateInvoiceAttestation(t *testing.T) {
 	skipIfNoDB(t)
 

@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"trusttrove/indexer/db"
 
@@ -64,11 +65,34 @@ func (h *APIHandler) HandlePatchInvoiceStatus(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": req.Status})
 }
 
+// validInvoiceStatuses matches the invoices_status_check constraint from
+// migration 012. Status comparison in Postgres is case-sensitive, so only
+// these exact values are accepted by list and export filters.
+var validInvoiceStatuses = []string{"Created", "Listed", "Funded", "Active", "Confirmed", "Repaid", "Defaulted"}
+
+func isValidInvoiceStatus(status string) bool {
+	for _, s := range validInvoiceStatuses {
+		if status == s {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidStatusError(w http.ResponseWriter) {
+	http.Error(w, "invalid status parameter: must be one of "+strings.Join(validInvoiceStatuses, ", "), http.StatusBadRequest)
+}
+
 // GET /invoices
 func (h *APIHandler) HandleGetInvoices(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	issuer := r.URL.Query().Get("issuer")
 	asset := r.URL.Query().Get("asset")
+
+	if status != "" && !isValidInvoiceStatus(status) {
+		invalidStatusError(w)
+		return
+	}
 
 	if asset != "" && !isValidAssetContractID(asset) {
 		http.Error(w, "invalid asset parameter: must be a Stellar asset contract ID (C...)", http.StatusBadRequest)
@@ -195,7 +219,7 @@ func (h *APIHandler) getInvoicesByCursor(w http.ResponseWriter, r *http.Request,
 		after = &c
 	}
 
-	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, asset, after, limit)
+	invoices, nextCursor, err := db.GetInvoicesCursor(r.Context(), status, issuer, asset, 0, 0, after, limit)
 	if err != nil {
 		internalError(w, r, "failed to retrieve invoices", err)
 		return

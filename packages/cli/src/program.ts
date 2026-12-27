@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
+import { registerAuthLoginCommand } from "./commands/auth-login.js";
 import { registerCheckPoolBalanceCommand } from "./commands/check-pool-balance.js";
+import { registerPoolStatsCommand } from "./commands/pool-stats.js";
+import { registerInvoiceEventsCommand } from "./commands/invoice-events.js";
 import { registerInvoiceExportCommand } from "./commands/invoice-export.js";
+import { registerInvoiceGetCommand } from "./commands/invoice-get.js";
 import { registerListInvoicesCommand } from "./commands/list-invoices.js";
 import { registerLpPositionCommand } from "./commands/lp-position.js";
 import { registerWebhookDeliveriesCommand } from "./commands/webhook-deliveries.js";
@@ -33,9 +37,13 @@ export function createProgram(): Command {
     .version(readVersion(), "-v, --version", "output the current version");
 
   registerCheckPoolBalanceCommand(program);
+  registerPoolStatsCommand(program);
   registerListInvoicesCommand(program);
   registerLpPositionCommand(program);
+  registerAuthLoginCommand(program);
   registerInvoiceExportCommand(program);
+  registerInvoiceGetCommand(program);
+  registerInvoiceEventsCommand(program);
   registerWebhookDeliveriesCommand(program);
   registerCompletionCommand(program);
 

@@ -33,6 +33,19 @@ services:
     env_file:
       - path: .env.docker
         required: false
+    # Compose-level healthcheck mirroring the Dockerfile's: /health returns 503
+    # until migrations have run and the API is listening, so dependents can wait
+    # on service_healthy instead of racing the startup sequence.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O- http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     depends_on:
       db:
         condition: service_healthy
@@ -72,7 +85,11 @@ services:
       # client bundle (http://localhost:8080).
       NEXT_PUBLIC_API_BASE_URL: http://indexer:8080
     depends_on:
-      - indexer
+      indexer:
+        # Wait for the indexer's /health healthcheck rather than its container
+        # start: migrations and listener startup otherwise race the first page
+        # loads, which surfaced API errors before this condition existed.
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

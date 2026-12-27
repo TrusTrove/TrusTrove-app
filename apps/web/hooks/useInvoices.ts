@@ -11,7 +11,7 @@ import { useWalletStore } from "@/store/wallet";
 import { showSuccessToast } from "@/lib/toast";
 import { createErrorHandler } from "@/lib/errors";
 import { useTokenAllowance } from "./useTokenAllowance";
-import type { AssetType, Invoice } from "@/types";
+import type { Invoice } from "@/types";
 import type { InvoiceClient, PoolClient } from "@trusttrove/sdk";
 
 const { handleMutationError } = createErrorHandler("useInvoices");
@@ -236,7 +236,7 @@ export function useInvoiceActions() {
       buyer: string;
       faceValue: string;
       dueDate: number;
-      asset?: AssetType;
+      asset?: string;
     }) => {
       return createInvoice(buyer, faceValue, dueDate, asset);
     },

@@ -45,6 +45,13 @@ const mockInvoice = {
   dueDate: 1234567890,
 };
 
+// An attested, not-yet-due invoice: eligible to be listed or funded.
+const eligibleInvoice = {
+  ...mockInvoice,
+  riskScoreBps: 1500,
+  dueDate: Math.floor(Date.now() / 1000) + 86400 * 30,
+};
+
 const queryClient = new QueryClient();
 
 const renderWithQueryClient = (ui: React.ReactElement) => {
@@ -69,7 +76,7 @@ describe("InvoiceCard", () => {
   it("renders correct action buttons for created status (issuer)", () => {
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Created" } as any}
+        invoice={{ ...eligibleInvoice, status: "Created" } as any}
         role="issuer"
       />,
     );
@@ -80,7 +87,7 @@ describe("InvoiceCard", () => {
   it("renders correct action buttons for listed status (lp)", () => {
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Listed" } as any}
+        invoice={{ ...eligibleInvoice, status: "Listed" } as any}
         role="lp"
       />,
     );
@@ -124,7 +131,7 @@ describe("InvoiceCard", () => {
   it("opens list terms form when configure financing terms is clicked", () => {
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Created" } as any}
+        invoice={{ ...eligibleInvoice, status: "Created" } as any}
         role="issuer"
       />,
     );
@@ -157,7 +164,7 @@ describe("InvoiceCard", () => {
   it("announces inline action failures via role=alert (#1106)", async () => {
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Created" } as any}
+        invoice={{ ...eligibleInvoice, status: "Created" } as any}
         role="issuer"
       />,
     );
@@ -182,7 +189,7 @@ describe("InvoiceCard", () => {
 
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Created" } as any}
+        invoice={{ ...eligibleInvoice, status: "Created" } as any}
         role="issuer"
       />,
     );
@@ -205,7 +212,7 @@ describe("InvoiceCard", () => {
 
     renderWithQueryClient(
       <InvoiceCard
-        invoice={{ ...mockInvoice, status: "Listed" } as any}
+        invoice={{ ...eligibleInvoice, status: "Listed" } as any}
         role="lp"
       />,
     );
@@ -290,6 +297,88 @@ describe("InvoiceCard", () => {
         label: "Repay Invoice",
         invoiceId: mockInvoice.id,
       }),
+    );
+  });
+});
+
+describe("InvoiceCard eligibility reasons", () => {
+  const poolStats = {
+    availableLiquidity: 50_000_000_000n,
+    utilizationRateBps: 1000,
+  };
+  const futureDue = Math.floor(Date.now() / 1000) + 86400 * 30;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useProfile).mockReturnValue({ isVerified: true } as any);
+  });
+
+  const renderCard = (props: Record<string, unknown>) =>
+    renderWithQueryClient(<InvoiceCard {...(props as any)} />);
+
+  it("disables listing and says an attestation is required", () => {
+    renderCard({
+      invoice: { ...mockInvoice, status: "Created", dueDate: futureDue },
+      role: "issuer",
+    });
+    expect(screen.getByText(/Configure financing terms/i)).toBeDisabled();
+    expect(screen.getByTestId("eligibility-attested")).toHaveAttribute(
+      "data-passed",
+      "false",
+    );
+    expect(
+      screen.getByText(/no Underwrite attestation exists/i),
+    ).toBeInTheDocument();
+  });
+
+  it("disables listing for a past-due invoice and says why", () => {
+    renderCard({
+      invoice: { ...mockInvoice, status: "Created", riskScoreBps: 1500 },
+      role: "issuer",
+    });
+    expect(screen.getByText(/Configure financing terms/i)).toBeDisabled();
+    expect(screen.getByTestId("eligibility-not-expired")).toHaveAttribute(
+      "data-passed",
+      "false",
+    );
+  });
+
+  it("disables funding when pool capacity is below the funded amount", () => {
+    renderCard({
+      invoice: {
+        ...mockInvoice,
+        status: "Listed",
+        riskScoreBps: 1500,
+        dueDate: futureDue,
+      },
+      role: "lp",
+      poolStats: { availableLiquidity: 1_000n, utilizationRateBps: 1000 },
+    });
+    expect(screen.getByText(/FUND INVOICE/i).closest("button")).toBeDisabled();
+    expect(screen.getByTestId("eligibility-pool-capacity")).toHaveAttribute(
+      "data-passed",
+      "false",
+    );
+    expect(
+      screen.getByText(/below the amount this invoice needs/i),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves an eligible invoice enabled", () => {
+    renderCard({
+      invoice: {
+        ...mockInvoice,
+        status: "Listed",
+        riskScoreBps: 1500,
+        dueDate: futureDue,
+      },
+      role: "lp",
+      poolStats,
+    });
+    expect(screen.getByText(/FUND INVOICE/i).closest("button")).toBeEnabled();
+    expect(screen.getByTestId("eligibility-checklist")).toHaveAttribute(
+      "data-blocked",
+      "false",
     );
   });
 });

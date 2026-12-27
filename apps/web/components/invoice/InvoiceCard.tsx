@@ -29,12 +29,20 @@ import {
 import { truncateAddress } from "@/lib/format";
 import { MAX_DISCOUNT_BPS, validateDiscountBps } from "@/lib/validation";
 import { useConfirmDialogStore } from "@/store/confirmDialog";
+import {
+  evaluateInvoiceEligibility,
+  getMaxListingRiskScoreBps,
+} from "@/lib/invoiceEligibility";
+import { InvoiceEligibilityChecklist } from "./InvoiceEligibilityChecklist";
+import type { PoolLiquidityStats } from "@/lib/format";
 
 interface InvoiceCardProps {
   invoice: Invoice;
   role?: "issuer" | "buyer" | "lp";
   onSelect?: (invoice: Invoice) => void;
   isSelected?: boolean;
+  /** Current pool liquidity; enables the pool-capacity check before funding. */
+  poolStats?: PoolLiquidityStats | null;
 }
 
 export const InvoiceCard = React.memo(function InvoiceCard({
@@ -42,6 +50,7 @@ export const InvoiceCard = React.memo(function InvoiceCard({
   role,
   onSelect,
   isSelected,
+  poolStats,
 }: InvoiceCardProps) {
   const address = useWalletStore((s) => s.address);
   const { isVerified, isVerifiedError } = useProfile();
@@ -127,6 +136,26 @@ export const InvoiceCard = React.memo(function InvoiceCard({
     invoice.riskScoreBps != null ? "verified" : "unverified";
   // "failed" is reserved for a future explicit failure signal from the indexer;
   // it is intentionally not wired to fake data here.
+
+  // Explain why a list/fund action is blocked (attestation, risk limit, pool
+  // capacity, expiry) instead of letting the contract simulation fail opaquely.
+  const eligibilityAction =
+    invoice.status === "Created" && role === "issuer"
+      ? "list"
+      : invoice.status === "Listed" && !isStaleListing && role === "lp"
+        ? "fund"
+        : null;
+  const eligibility = eligibilityAction
+    ? evaluateInvoiceEligibility({
+        invoice,
+        action: eligibilityAction,
+        poolStats,
+        maxListingRiskScoreBps: getMaxListingRiskScoreBps(),
+        nowSecs,
+      })
+    : null;
+  const eligibilityBlocked = eligibility?.blocked ?? false;
+  const eligibilityId = `eligibility-${invoice.id}`;
 
   // Render actions depending on state
   return (
@@ -315,20 +344,31 @@ export const InvoiceCard = React.memo(function InvoiceCard({
             )
           )}
 
+          {eligibility && (
+            <InvoiceEligibilityChecklist
+              eligibility={eligibility}
+              id={eligibilityId}
+            />
+          )}
+
           {invoice.status === "Created" &&
             role === "issuer" &&
             !showListForm && (
               <Button
                 className={`w-full font-bold uppercase tracking-wider text-xs rounded py-2 transition-all ${
-                  isVerified
+                  isVerified && !eligibilityBlocked
                     ? "bg-primary hover:bg-primary/95 text-primary-foreground shadow-[0_0_15px_rgba(0,212,170,0.1)]"
                     : "bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60"
                 }`}
                 onClick={() => {
-                  if (!isVerified) return;
+                  if (!isVerified || eligibilityBlocked) return;
                   setShowListForm(true);
                 }}
-                disabled={loading || !isVerified}
+                disabled={loading || !isVerified || eligibilityBlocked}
+                aria-describedby={
+                  eligibilityBlocked ? eligibilityId : undefined
+                }
+                title={eligibility?.reasons[0]?.detail}
               >
                 Configure financing terms
               </Button>
@@ -369,7 +409,7 @@ export const InvoiceCard = React.memo(function InvoiceCard({
                       : "bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60"
                   }`}
                   onClick={handleList}
-                  disabled={loading || !isVerified}
+                  disabled={loading || !isVerified || eligibilityBlocked}
                 >
                   {loading ? "SUBMITTING..." : "LIST TERMS"}
                 </Button>
@@ -400,12 +440,12 @@ export const InvoiceCard = React.memo(function InvoiceCard({
           {invoice.status === "Listed" && !isStaleListing && role === "lp" && (
             <Button
               className={`w-full font-bold uppercase tracking-wider text-xs rounded py-2 flex items-center justify-center gap-1.5 transition-all ${
-                isVerified
+                isVerified && !eligibilityBlocked
                   ? "bg-secondary hover:bg-secondary/95 text-secondary-foreground"
                   : "bg-muted text-muted-foreground border border-border cursor-not-allowed opacity-60"
               }`}
               onClick={() => {
-                if (!isVerified) return;
+                if (!isVerified || eligibilityBlocked) return;
                 requestConfirmation({
                   label: "Fund Invoice",
                   invoiceId: invoice.id,
@@ -416,7 +456,9 @@ export const InvoiceCard = React.memo(function InvoiceCard({
                     ),
                 });
               }}
-              disabled={loading || !isVerified}
+              disabled={loading || !isVerified || eligibilityBlocked}
+              aria-describedby={eligibilityBlocked ? eligibilityId : undefined}
+              title={eligibility?.reasons[0]?.detail}
             >
               <Landmark className="w-3.5 h-3.5" />
               {loading ? "FUNDING ON-CHAIN..." : "FUND INVOICE"}

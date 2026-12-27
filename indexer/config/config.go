@@ -13,6 +13,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/stellar/go-stellar-sdk/keypair"
+	"github.com/stellar/go-stellar-sdk/strkey"
 )
 
 // maxConfirmationDepth caps INDEXER_CONFIRMATION_DEPTH so a mistyped value
@@ -23,16 +24,61 @@ const maxConfirmationDepth = 20
 // their defaults when mistyped (issue #939). Out-of-range values are rejected
 // by LoadConfig instead of being accepted or ignored.
 const (
-	minPollIntervalMs          = 100
-	maxPollIntervalMs          = 3_600_000 // 1 hour
-	minJWTExpiryHours          = 1
-	maxJWTExpiryHours          = 720 // 30 days
-	minRateLimitRPS            = 1
-	maxRateLimitRPS            = 100_000
-	minInvoiceFeeMarginBps     = 0
-	maxInvoiceFeeMarginBps     = 10_000
-	defaultInvoiceFeeMarginBps = 1_500
+	minPollIntervalMs = 100
+	maxPollIntervalMs = 3_600_000 // 1 hour
+	minJWTExpiryHours = 1
+	maxJWTExpiryHours = 720 // 30 days
+	minRateLimitRPS   = 1
+	maxRateLimitRPS   = 100_000
+	// minJWTSecretBytes is the minimum JWT secret length outside local
+	// development environments (issue #1428).
+	minJWTSecretBytes = 32
 )
+
+// knownNetworkPassphrases maps known Stellar network names to their canonical
+// passphrase (issue #1430). Unknown names are custom networks: LoadConfig warns
+// instead of failing, because the operator may be running a private network.
+var knownNetworkPassphrases = map[string]string{
+	"testnet":   "Test SDF Network ; September 2015",
+	"mainnet":   "Public Global Stellar Network ; September 2015",
+	"public":    "Public Global Stellar Network ; September 2015",
+	"pubnet":    "Public Global Stellar Network ; September 2015",
+	"futurenet": "Test SDF Future Network ; October 2022",
+}
+
+// isDevelopmentEnv reports whether APP_ENV is one of the local development
+// environments allowed to use generated secrets (issue #1429). Every other
+// value fails closed.
+func isDevelopmentEnv(appEnv string) bool {
+	switch appEnv {
+	case "development", "dev", "test", "local":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateContractID(name, value string, invalid *[]string) {
+	if value == "" {
+		return
+	}
+	if _, err := strkey.Decode(strkey.VersionByteContract, value); err != nil {
+		*invalid = append(*invalid, fmt.Sprintf("%s=%q is not a valid Stellar contract ID (expected 56-character C... strkey)", name, value))
+	}
+}
+
+func validateAccountID(name, value string, invalid *[]string) {
+	if value == "" {
+		return
+	}
+	if value[0] != 'G' {
+		*invalid = append(*invalid, fmt.Sprintf("%s=%q is not a valid Stellar account ID (expected 56-character G... strkey)", name, value))
+		return
+	}
+	if _, err := strkey.Decode(strkey.VersionByteAccountID, value); err != nil {
+		*invalid = append(*invalid, fmt.Sprintf("%s=%q is not a valid Stellar account ID (expected 56-character G... strkey)", name, value))
+	}
+}
 
 // parseBoundedInt parses an integer environment value and checks it against
 // [min, max]. The error names the variable and the offending value.
@@ -69,11 +115,16 @@ type Config struct {
 	JWTSecretGenerated       bool
 	JWTExpiryHours           int
 	CORSAllowedOrigins       []string
+	CORSMaxAge               int
+	AuthNonceStore           string
 	TrustedProxyCIDRs        []string
 	RateLimitRPS             int
 	InvoiceRateLimit         int
 	InvoiceRateLimitWindow   time.Duration
 	WebhookConcurrency       int
+	OperatorToken            string
+	WebhookRetentionDays     int
+	WebhookRetentionInterval time.Duration
 	ServerSeed               string
 	ServerSeedGenerated      bool
 	SentryDSN                string
@@ -106,10 +157,17 @@ func LoadConfig() (*Config, error) {
 		appEnv = "development"
 	}
 
+	// Generated secrets are only allowed in local development environments or
+	// when explicitly opted in. Every other APP_ENV fails closed (issue #1429).
+	allowGeneratedSecrets := isDevelopmentEnv(appEnv) ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_GENERATED_SECRETS")), "true")
+
+	invalid := make([]string, 0)
+
 	jwtSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
 	jwtSecretGenerated := false
 	if jwtSecret == "" {
-		if appEnv == "production" {
+		if !allowGeneratedSecrets {
 			missing = append(missing, "JWT_SECRET")
 		} else {
 			b := make([]byte, 32)
@@ -120,11 +178,14 @@ func LoadConfig() (*Config, error) {
 			jwtSecretGenerated = true
 		}
 	}
+	if jwtSecret != "" && !isDevelopmentEnv(appEnv) && len(jwtSecret) < minJWTSecretBytes {
+		invalid = append(invalid, fmt.Sprintf("JWT_SECRET is too short for APP_ENV=%q (%d bytes, minimum %d); generate one with: openssl rand -hex 32", appEnv, len(jwtSecret), minJWTSecretBytes))
+	}
 
 	serverSeed := strings.TrimSpace(os.Getenv("SERVER_SEED"))
 	serverSeedGenerated := false
 	if serverSeed == "" {
-		if appEnv == "production" {
+		if !allowGeneratedSecrets {
 			missing = append(missing, "SERVER_SEED")
 		} else {
 			kp, err := keypair.Random()
@@ -136,7 +197,6 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	var invalid []string
 	boundedInt := func(name string, def, min, max int) int {
 		raw := strings.TrimSpace(os.Getenv(name))
 		if raw == "" {
@@ -216,6 +276,16 @@ func LoadConfig() (*Config, error) {
 		corsOrigins = []string{"http://localhost:3000"}
 	}
 
+	corsMaxAge := boundedInt("CORS_MAX_AGE", 600, 0, 86400)
+
+	authNonceStore := strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_NONCE_STORE")))
+	if authNonceStore == "" {
+		authNonceStore = "memory"
+	}
+	if authNonceStore != "memory" && authNonceStore != "postgres" {
+		invalid = append(invalid, fmt.Sprintf("AUTH_NONCE_STORE=%q is invalid (expected \"memory\" or \"postgres\")", authNonceStore))
+	}
+
 	trustedProxyCIDRs := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"))
 	if trustedProxyCIDRs == "" {
 		trustedProxyCIDRs = "127.0.0.1/32,::1/128"
@@ -256,6 +326,19 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
+	webhookRetentionDays := 0
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_DAYS")); v != "" {
+		if val, err := strconv.Atoi(v); err == nil && val > 0 {
+			webhookRetentionDays = val
+		}
+	}
+	webhookRetentionInterval := 24 * time.Hour
+	if v := strings.TrimSpace(os.Getenv("WEBHOOK_RETENTION_INTERVAL")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= time.Minute {
+			webhookRetentionInterval = d
+		}
+	}
+
 	cfg := &Config{
 		StellarNetwork:           getRequired("STELLAR_NETWORK"),
 		HorizonURL:               getRequired("HORIZON_URL"),
@@ -278,15 +361,36 @@ func LoadConfig() (*Config, error) {
 		JWTSecretGenerated:       jwtSecretGenerated,
 		JWTExpiryHours:           jwtExpiryHours,
 		CORSAllowedOrigins:       corsOrigins,
+		CORSMaxAge:               corsMaxAge,
+		AuthNonceStore:           authNonceStore,
 		TrustedProxyCIDRs:        trustedProxyList,
 		RateLimitRPS:             rateLimitRPS,
 		InvoiceRateLimit:         invoiceRateLimit,
 		InvoiceRateLimitWindow:   invoiceRateLimitWindow,
 		WebhookConcurrency:       webhookConcurrency,
+		OperatorToken:            strings.TrimSpace(os.Getenv("OPERATOR_TOKEN")),
+		WebhookRetentionDays:     webhookRetentionDays,
+		WebhookRetentionInterval: webhookRetentionInterval,
 		ServerSeed:               serverSeed,
 		ServerSeedGenerated:      serverSeedGenerated,
 		SentryDSN:                strings.TrimSpace(os.Getenv("SENTRY_DSN")),
 		MetricsToken:             strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
+	}
+
+	stellarNetwork := strings.ToLower(cfg.StellarNetwork)
+	validateContractID("REGISTRY_CONTRACT_ID", cfg.RegistryContractID, &invalid)
+	validateContractID("INVOICE_CONTRACT_ID", cfg.InvoiceContractID, &invalid)
+	validateContractID("POOL_CONTRACT_ID", cfg.PoolContractID, &invalid)
+	validateContractID("ESCROW_CONTRACT_ID", cfg.EscrowContractID, &invalid)
+	validateAccountID("USDC_ISSUER", cfg.USDCIssuer, &invalid)
+	if cfg.NetworkPassphrase != "" && stellarNetwork != "" {
+		if expected, ok := knownNetworkPassphrases[stellarNetwork]; ok {
+			if cfg.NetworkPassphrase != expected {
+				invalid = append(invalid, fmt.Sprintf("NETWORK_PASSPHRASE=%q does not match STELLAR_NETWORK=%q (expected %q)", cfg.NetworkPassphrase, cfg.StellarNetwork, expected))
+			}
+		} else {
+			slog.Warn("STELLAR_NETWORK is not a known network; cannot verify NETWORK_PASSPHRASE", "network", cfg.StellarNetwork)
+		}
 	}
 
 	if len(invalid) > 0 {
