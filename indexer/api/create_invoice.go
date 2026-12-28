@@ -163,12 +163,26 @@ func (h *APIHandler) HandleSubmitInvoice(w http.ResponseWriter, r *http.Request)
 		writeHTTPError(w, r, err)
 		return
 	}
+	if submitResp.Status == "ERROR" {
+		if isSequenceError(submitResp.Error) {
+			writeHTTPError(w, r, httpErrorf(http.StatusConflict, "transaction rejected due to a sequence conflict; please retry"))
+			return
+		}
+		writeHTTPError(w, r, httpErrorf(http.StatusBadRequest, "transaction submission rejected: %s", submitResp.Error))
+		return
+	}
+
+	status, invoiceID, err := h.awaitTransaction(r.Context(), submitResp.Hash)
+	if err != nil {
+		writeHTTPError(w, r, err)
+		return
+	}
 	if status == "FAILED" {
 		writeErrorResponse(w, r, http.StatusUnprocessableEntity, "INVOICE_CREATE_FAILED", "transaction failed on-chain", nil)
 		return
 	}
-	if body.DocumentHash != "" {
-		if err := h.storeInvoiceDocumentHashFn(r.Context(), invoiceID, body.DocumentHash); err != nil {
+	if documentHash != "" {
+		if err := h.storeInvoiceDocumentHashFn(r.Context(), invoiceID, documentHash); err != nil {
 			internalError(w, r, "failed to store invoice document hash", err)
 			return
 		}
@@ -427,7 +441,7 @@ func (h *APIHandler) prepareCreateInvoiceTx(ctx context.Context, params *createI
 		return "", "", err
 	}
 
-	signedTx, err = h.signCreateInvoiceTx(ctx, tx, txBase64, simResp)
+	preparedXDR, err := h.signCreateInvoiceTx(ctx, tx, txBase64, simResp)
 	if err != nil {
 		return "", "", err
 	}
@@ -524,8 +538,9 @@ func (h *APIHandler) simulateCreateInvoiceTx(ctx context.Context, txBase64 strin
 	return &simResp, invoiceID, nil
 }
 
-// signCreateInvoiceTx grafts the simulated Soroban transaction data and
-// resource fee onto the envelope, then signs it with the server keypair.
+// signCreateInvoiceTx grafts the simulated Soroban transaction data, resource
+// fee and auth entries onto the envelope. It deliberately does not sign the
+// transaction, so the issuer's wallet is the only signer.
 func (h *APIHandler) signCreateInvoiceTx(ctx context.Context, tx *txnbuild.Transaction, txBase64 string, simResp *soroban.SimulateResponse) (string, error) {
 	// Read and modify the envelope for Soroban Data and Fee
 	var env xdr.TransactionEnvelope
@@ -629,12 +644,13 @@ func (h *APIHandler) sendTransaction(ctx context.Context, signedTx string) (*sub
 // the polling budget or request context runs out. Exhausting the attempt budget
 // returns PENDING so the handler can answer 202 with the submitted hash; a
 // request cancellation remains an error.
-func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string, error) {
+func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string, string, error) {
 	type getTransactionResult struct {
-		Hash      string `json:"hash"`
-		Status    string `json:"status"`
-		Error     string `json:"error"`
-		ResultXdr string `json:"resultXdr"`
+		Hash          string `json:"hash"`
+		Status        string `json:"status"`
+		Error         string `json:"error"`
+		ResultXdr     string `json:"resultXdr"`
+		ResultMetaXdr string `json:"resultMetaXdr"`
 	}
 
 	var txResult getTransactionResult
@@ -663,12 +679,12 @@ func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string,
 				"error", txResult.Error,
 				"decoded_result", describeTransactionFailure(txResult.ResultXdr),
 			)
-			return "FAILED", nil
+			return "FAILED", "", nil
 		}
 
 		pollAttempts++
 		if pollAttempts >= maxPollAttempts {
-			return "PENDING", nil
+			return "PENDING", "", nil
 		}
 
 		select {
@@ -677,6 +693,30 @@ func (h *APIHandler) awaitTransaction(ctx context.Context, hash string) (string,
 		case <-time.After(createInvoicePollDelay):
 		}
 	}
+}
+
+// parseInvoiceIDFromMeta extracts the create call's BytesN<32> return value
+// from a base64 getTransaction resultMetaXdr.
+func parseInvoiceIDFromMeta(metaXDR string) (string, error) {
+	if metaXDR == "" {
+		return "", errors.New("missing transaction metadata")
+	}
+	var meta xdr.TransactionMeta
+	if err := xdr.SafeUnmarshalBase64(metaXDR, &meta); err != nil {
+		return "", err
+	}
+	var val *xdr.ScVal
+	switch {
+	case meta.V3 != nil && meta.V3.SorobanMeta != nil:
+		returnValue := meta.V3.SorobanMeta.ReturnValue
+		val = &returnValue
+	case meta.V4 != nil && meta.V4.SorobanMeta != nil:
+		val = meta.V4.SorobanMeta.ReturnValue
+	}
+	if val == nil || val.Bytes == nil {
+		return "", errors.New("transaction metadata has no return value")
+	}
+	return hex.EncodeToString(*val.Bytes), nil
 }
 
 // describeTransactionFailure extracts transaction, operation and invoke result

@@ -796,7 +796,7 @@ export async function createInvoice(
   faceValue: string,
   dueDate: number,
   asset: string = "USDC",
-  options?: ApiRequestOptions,
+  options?: CreateInvoiceOptions,
 ): Promise<{ invoice_id: string; transaction_hash: string; status: string }> {
   const { documentHash, ...requestOptions } = options ?? {};
 
