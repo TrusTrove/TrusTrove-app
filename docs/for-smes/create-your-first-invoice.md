@@ -36,12 +36,13 @@ creation"**, checked by default. It controls two paths:
 ### Step 2 — Review and sign
 
 Check the summary screen (it shows the discount and net payout when
-immediate-list is on). Clicking create sends an off-chain `POST /invoices`
-request to the indexer, which simulates the `create` call, signs it with the
-indexer's server key, and submits it on-chain — so **creation itself does not
-prompt a Freighter signature**. The Freighter prompt you see is for the
-**listing** step (`list_for_financing`), which is signed by your wallet.
-Once created, the invoice's face value, buyer, and due date cannot be changed.
+immediate-list is on). Clicking create sends `POST /invoices` to the indexer,
+which simulates the `create` call and returns an unsigned transaction sourced
+by your wallet. Your wallet (e.g. Freighter) prompts you to sign it, and the
+app sends the signed transaction to `POST /invoices/submit`. The indexer never
+signs for you. If you also chose immediate listing, your wallet signs the
+listing step too. Once created, the invoice's face value, buyer, and due date
+cannot be changed.
 
 ### Step 3 — List for financing (only if you unchecked the box)
 

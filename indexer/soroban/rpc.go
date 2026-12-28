@@ -42,6 +42,10 @@ type SimulateResponse struct {
 	Results         []struct {
 		Xdr string `json:"xdr"`
 	} `json:"results"`
+	// Auth holds base64-encoded SorobanAuthorizationEntry values the
+	// transaction needs. For a source-account create they carry
+	// source-account credentials and the envelope signature authorizes them.
+	Auth []string `json:"auth"`
 }
 
 // GetAccountResponse is the subset of the getAccount result the indexer uses.

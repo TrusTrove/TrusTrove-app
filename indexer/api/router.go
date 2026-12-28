@@ -528,6 +528,7 @@ func NewRouter(h *APIHandler) (*chi.Mux, func()) {
 		})
 		r.Use(RateLimitMiddleware(rl))
 		r.With(indexermiddleware.InvoiceRateLimitMiddleware(invoiceLimiter)).Post("/invoices", h.HandleCreateInvoice)
+		r.Post("/invoices/submit", h.HandleSubmitInvoice)
 		r.Get("/invoices/export", h.HandleExportInvoices)
 		r.Get("/auth/session", h.HandleGetAuthSession)
 		r.Get("/backfill/jobs/{id}", h.HandleGetBackfillJob)

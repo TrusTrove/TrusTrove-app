@@ -17,6 +17,10 @@ const (
 	// maxCreateInvoiceBodyBytes bounds POST /invoices (buyer, face_value,
 	// due_date).
 	maxCreateInvoiceBodyBytes int64 = 4 << 10
+	// maxSubmitInvoiceBodyBytes bounds POST /invoices/submit. A signed
+	// Soroban transaction with its resource data and auth entries is a few
+	// kilobytes of base64 XDR.
+	maxSubmitInvoiceBodyBytes int64 = 32 << 10
 	// maxPatchInvoiceStatusBodyBytes bounds PATCH /invoices/{id}/status
 	// (a single `status` field).
 	maxPatchInvoiceStatusBodyBytes int64 = 1 << 10

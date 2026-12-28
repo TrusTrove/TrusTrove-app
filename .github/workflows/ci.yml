@@ -203,9 +203,11 @@ jobs:
           go build -v ./...
 
       - name: Test Go Services
+        # Packages share one test database, so run them one at a time.
+        # Parallel packages make global analytics tests see other packages' rows.
         run: |
           cd indexer
-          go test -race -v -coverprofile=coverage.out ./...
+          go test -race -v -coverprofile=coverage.out -p 1 ./...
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/trusttrove_test?sslmode=disable
           INDEXER_MIGRATIONS_DIR: ${{ github.workspace }}/indexer/db/migrations

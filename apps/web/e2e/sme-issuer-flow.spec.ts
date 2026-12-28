@@ -191,15 +191,31 @@ async function setupIssuerApiMocks(page: Page) {
     const request = route.request();
     const url = new URL(request.url());
 
-    if (request.method() === "POST" && url.pathname.endsWith("/invoices")) {
+    if (
+      request.method() === "POST" &&
+      url.pathname.endsWith("/invoices/submit")
+    ) {
       invoiceCreated = true;
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          invoice_id: MOCK_INVOICE_ID,
+          transaction_hash: "mock-create-tx-hash",
+          status: "SUCCESS",
+        }),
+      });
+      return;
+    }
+
+    if (request.method() === "POST" && url.pathname.endsWith("/invoices")) {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           invoice_id: MOCK_INVOICE_ID,
-          transaction_hash: "mock-create-tx-hash",
-          status: "Created",
+          transaction: "mock-unsigned-xdr",
+          network_passphrase: "Test SDF Network ; September 2015",
         }),
       });
       return;
