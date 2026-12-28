@@ -90,6 +90,21 @@ describe("/invoice/[invoiceId] server render", () => {
     expect(metadata.openGraph).toBeTruthy();
   });
 
+  it("hands the client nothing without fetching for a non-hex invoice id", async () => {
+    const page = await loadPage();
+
+    const element = await page.default({
+      params: Promise.resolve({ invoiceId: "../pool/stats" }),
+    });
+    const metadata = await page.generateMetadata({
+      params: Promise.resolve({ invoiceId: "../pool/stats" }),
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(element.props.initialInvoice).toBeUndefined();
+    expect(metadata.title).toBe("TrusTrove Invoice");
+  });
+
   it("hands the client nothing when the indexer has no such invoice", async () => {
     fetchMock.mockImplementation(async () => ({
       ok: false,
@@ -99,10 +114,10 @@ describe("/invoice/[invoiceId] server render", () => {
     const page = await loadPage();
 
     const element = await page.default({
-      params: Promise.resolve({ invoiceId: "missing" }),
+      params: Promise.resolve({ invoiceId: INVOICE_ID }),
     });
     const metadata = await page.generateMetadata({
-      params: Promise.resolve({ invoiceId: "missing" }),
+      params: Promise.resolve({ invoiceId: INVOICE_ID }),
     });
 
     expect(element.props.initialInvoice).toBeUndefined();

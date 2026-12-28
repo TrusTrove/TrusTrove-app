@@ -209,15 +209,37 @@ describe("API functions", () => {
   });
 
   describe("getInvoiceByID", () => {
+    const validId =
+      "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2";
+
     it("should get invoice by id successfully", async () => {
-      const rawInvoice = { id: "test-id", status: "CREATED" };
+      const rawInvoice = { id: validId, status: "CREATED" };
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: () => Promise.resolve(rawInvoice),
       });
 
-      const result = await getInvoiceByID("test-id");
-      expect(result.id).toEqual("test-id");
+      const result = await getInvoiceByID(validId);
+      expect(result.id).toEqual(validId);
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringContaining(`/invoices/${encodeURIComponent(validId)}`),
+        expect.anything(),
+      );
+    });
+
+    it.each([
+      "../pool/stats",
+      "..%2Fpool%2Fstats",
+      "test-id",
+      "a".repeat(63),
+      "g".repeat(64),
+    ])("should reject non-64-char hex id %j without fetching", async (id) => {
+      await expect(getInvoiceByID(id)).rejects.toMatchObject({
+        name: "ApiError",
+        kind: "http",
+        status: 404,
+      });
+      expect(mockFetch).not.toHaveBeenCalled();
     });
   });
 
