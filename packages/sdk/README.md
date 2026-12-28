@@ -29,6 +29,32 @@ const contractUrl = getExplorerUrl(
 );
 ```
 
+## Creating an Invoice
+
+`InvoiceClient.create` encodes the funding-asset contract and optional document memo required by the invoice contract.
+
+```ts
+import { configureSDK, InvoiceClient } from "@trusttrove/sdk";
+
+configureSDK({
+  networkPassphrase: "Test SDF Network ; September 2015",
+  contractIds: { invoice: invoiceContractId },
+});
+
+const invoice = new InvoiceClient(invoiceContractId);
+const txHash = await invoice.create(
+  issuerPublicKey,
+  buyerPublicKey,
+  100_000_000n, // 10 USDC in stroops
+  Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+  usdcSacContractId, // Stellar Asset Contract address (C...)
+  signerPublicKey, // must be the registered issuer
+  memoHashHex, // optional: 64-character hexadecimal document hash
+);
+```
+
+Omit `memoHashHex` to store no memo (`None`). Passing an empty or malformed hash, or a funding asset that is not a valid contract address, throws before submission. The signing key is used only for authorization and is not an on-chain `create` argument.
+
 ### Validation & Error Handling
 
 - **Supported Networks**: `mainnet`, `testnet`, `futurenet`, `pubnet`. Unsupported network names throw an error.
