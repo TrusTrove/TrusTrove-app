@@ -4,6 +4,7 @@ import { InvoiceForm } from "./InvoiceForm";
 import { renderWithProviders } from "@/test-utils/renderWithProviders";
 import { InvoiceClient } from "@trusttrove/sdk";
 import { useWalletStore } from "@/store/wallet";
+import { signTransaction } from "@stellar/freighter-api";
 
 vi.mock("@stellar/freighter-api", () => ({
   signTransaction: vi.fn().mockResolvedValue("signed-xdr"),
@@ -34,6 +35,10 @@ vi.mock("@trusttrove/sdk", () => ({
     return { simulateTransaction: vi.fn().mockResolvedValue({}) };
   }),
   PoolClient: vi.fn(function () {}),
+}));
+
+vi.mock("@stellar/freighter-api", () => ({
+  signTransaction: vi.fn().mockResolvedValue("signed-xdr"),
 }));
 
 vi.mock("@stellar/stellar-sdk", () => ({
@@ -78,6 +83,7 @@ global.fetch = fetchMock;
 describe("InvoiceForm Component Boundary Tests", () => {
   beforeEach(() => {
     fetchMock.mockReset();
+    vi.mocked(signTransaction).mockResolvedValue("signed-xdr");
   });
 
   it("renders the invoice form with labelled fields and submit button", () => {

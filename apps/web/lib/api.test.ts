@@ -234,17 +234,73 @@ describe("API functions", () => {
       expect(mockFetch).toHaveBeenCalledTimes(2);
       expect(String(mockFetch.mock.calls[0][0])).toContain("/invoices");
       expect(String(mockFetch.mock.calls[1][0])).toContain("/invoices/submit");
-      expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toMatchObject(
-        {
-          buyer: "GBUYER",
-          face_value: "1000000000",
-          due_date: 123456789,
-          document_hash: "a".repeat(64),
-        },
-      );
+      expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual({
+        buyer: "GBUYER",
+        face_value: "1000000000",
+        due_date: 123456789,
+        asset: "USDC",
+        document_hash: "a".repeat(64),
+      });
       expect(JSON.parse(String(mockFetch.mock.calls[1][1].body))).toEqual({
         transaction: "signed-xdr",
       });
+    });
+
+    it("sends the selected asset field", async () => {
+      (useWalletStore.getState as any).mockReturnValue({
+        token: "test-token",
+        address: "GISSUER",
+      });
+      vi.mocked(signTransaction).mockResolvedValue("signed-xdr");
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              invoice_id: "test-invoice",
+              transaction: "unsigned-xdr",
+              network_passphrase: "Test SDF Network ; September 2015",
+            }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              invoice_id: "test-invoice",
+              transaction_hash: "test-hash",
+              status: "SUCCESS",
+            }),
+        });
+
+      await createInvoice("GBUYER", "1000000000", 123456789, "XLM");
+
+      expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual({
+        buyer: "GBUYER",
+        face_value: "1000000000",
+        due_date: 123456789,
+        asset: "XLM",
+      });
+    });
+
+    it("surfaces the server's invalid asset 400 message", async () => {
+      (useWalletStore.getState as any).mockReturnValue({
+        token: "test-token",
+        address: "GISSUER",
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: async () =>
+          JSON.stringify({
+            error:
+              'invalid asset: unsupported asset "EUR" (supported: USDC, XLM)',
+          }),
+      });
+
+      await expect(
+        createInvoice("GBUYER", "1000000000", 123456789, "EUR" as any),
+      ).rejects.toThrow(/invalid asset: unsupported asset/);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
   });
 

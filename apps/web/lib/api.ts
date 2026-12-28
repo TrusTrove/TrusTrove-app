@@ -807,7 +807,6 @@ export async function createInvoice(
       face_value: faceValue,
       due_date: dueDate,
       asset,
-      funding_asset: asset,
       ...(documentHash ? { document_hash: documentHash } : {}),
     }),
   });

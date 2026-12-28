@@ -296,8 +296,13 @@ signs on behalf of the issuer. Send the signed transaction to
   than 5 years (`maxDueDateHorizonSeconds`) from the time the request is
   validated. Timestamps in the past or beyond the horizon are rejected with
   `400 invalid due date`.
-- `funding_asset` — optional Stellar asset contract ID (`C...`). When omitted,
-  the indexer derives the configured USDC SAC. An invalid ID returns `400`.
+- `asset` — optional web-form asset symbol (`USDC` or `XLM`). `USDC` maps to
+  the configured USDC SAC and `XLM` maps to the native XLM SAC. Mutually
+  exclusive with `funding_asset`. An unsupported symbol returns `400 invalid
+asset`.
+- `funding_asset` — optional Stellar asset contract ID (`C...`). Mutually
+  exclusive with `asset`. When both are omitted, the indexer derives the
+  configured USDC SAC. An invalid ID returns `400`.
 - `memo_hash` — optional 32-byte lowercase hex hash passed to the contract.
   When omitted, the contract gets `ScVal::Void`.
 - `document_hash` — optional 32-byte lowercase hex document SHA-256 hash. It is
