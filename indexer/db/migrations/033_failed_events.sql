@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS failed_events (
+    event_id VARCHAR(128) PRIMARY KEY,
+    contract_id VARCHAR(56) NOT NULL,
+    ledger INTEGER NOT NULL,
+    topic TEXT[] NOT NULL,
+    value TEXT NOT NULL,
+    error TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

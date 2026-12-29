@@ -333,6 +333,108 @@ func TestPollEvents_ProcessedLookupFailureIsReturned(t *testing.T) {
 	}
 }
 
+func TestStart_QuarantinesMalformedEventAndAdvancesCheckpoint(t *testing.T) {
+	const (
+		checkpoint = int32(100)
+		latest     = int32(300)
+		badID      = "200-000002"
+	)
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{
+		Level: slog.LevelError,
+	})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+
+	events := []any{
+		rpcEventFor("200-000001", "issuer_registered"),
+		rpcEventFor(badID, "issuer_registered"),
+		rpcEventFor("200-000003", "issuer_registered"),
+	}
+	malformed := events[1].(map[string]any)
+	malformed["topic"] = []string{"not-valid-xdr"}
+
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		if method != "getEvents" {
+			t.Errorf("unexpected RPC method: %s", method)
+			return nil, http.StatusOK
+		}
+		return map[string]any{
+			"events":       events,
+			"latestLedger": uint32(latest),
+		}, http.StatusOK
+	})
+
+	l := newTestEventListener(t, func(c *config.Config) {
+		c.SorobanRPCURL = server.URL
+		c.IndexerPollIntervalMs = 10
+		c.RegistryContractID = "CABGWVIZFF62FG67ZGFEP67NEEY4WYTMFURDMFTKKNRDAFPKPOJDTN4C"
+	})
+	l.getCheckpointFn = func(context.Context) (int32, error) { return checkpoint, nil }
+	l.recordLedgerRangeFn = func(context.Context, int32, int32) error { return nil }
+	l.getLedgerHashFn = func(context.Context, int32) (string, error) { return "ledger-hash", nil }
+
+	var handled []string
+	l.handleEventFn = func(ctx context.Context, event SorobanEvent) error {
+		if event.ID == badID {
+			return l.handleEvent(ctx, event)
+		}
+		handled = append(handled, event.ID)
+		return nil
+	}
+	var quarantined SorobanEvent
+	var quarantineReason string
+	l.recordFailedEventFn = func(_ context.Context, event SorobanEvent, reason string) error {
+		quarantined = event
+		quarantineReason = reason
+		return nil
+	}
+	l.countFailedEventsFn = func(context.Context) (int64, error) { return 1, nil }
+	checkpointCh := make(chan int32, 1)
+	l.upsertCheckpointFn = func(_ context.Context, next int32) error {
+		checkpointCh <- next
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- l.Start(ctx) }()
+
+	select {
+	case got := <-checkpointCh:
+		if want := latest + 1; got != want {
+			t.Fatalf("checkpoint = %d, want %d", got, want)
+		}
+	case err := <-errCh:
+		t.Fatalf("Start returned before advancing checkpoint: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for checkpoint advancement")
+	}
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("Start after cancellation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for listener shutdown")
+	}
+
+	if len(handled) != 2 || handled[0] != "200-000001" || handled[1] != "200-000003" {
+		t.Errorf("successfully handled event IDs = %v, want the events surrounding the poison event", handled)
+	}
+	if quarantined.ID != badID || len(quarantined.Topic) != 1 || quarantined.Topic[0] != "not-valid-xdr" {
+		t.Errorf("quarantined event = %+v, want malformed event %s with its raw topic", quarantined, badID)
+	}
+	if quarantineReason == "" || !strings.Contains(quarantineReason, "parse first topic") {
+		t.Errorf("quarantine reason = %q, want malformed first-topic error", quarantineReason)
+	}
+	if !strings.Contains(logBuf.String(), "failedEventCount=1") {
+		t.Errorf("quarantine log should expose the failed-event count, got %q", logBuf.String())
+	}
+}
+
 // TestPollEvents_BatchLookupRunsOncePerPage covers #929's other half: the whole
 // page is checked with a single AreEventsProcessed call, and rows already in
 // events_log are skipped rather than handled.
