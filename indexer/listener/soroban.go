@@ -2,9 +2,11 @@ package listener
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"trusttrove/indexer/api"
@@ -173,6 +175,9 @@ type EventListener struct {
 	// override it to exercise poll-loop bookkeeping (event de-duplication,
 	// pool-stats coalescing) without a live database.
 	handleEventFn func(context.Context, SorobanEvent) error
+	// quarantineEventFn persists an event that cannot be handled permanently.
+	quarantineEventFn func(context.Context, SorobanEvent, error) error
+	quarantinedEvents atomic.Int64
 
 	// onBackfillProgress, when set, is called with the ledger of each event
 	// BackfillRange has finished applying, so a backfill job can persist how
@@ -218,6 +223,9 @@ func NewEventListener(cfg *config.Config, health *api.ListenerHealth, dispatcher
 		saveFinalizedLedgerFn:      db.UpsertFinalizedLedger,
 		recordLedgerRangeFn:        db.RecordLedgerRange,
 		areEventsProcessedFn:       db.AreEventsProcessed,
+		quarantineEventFn: func(ctx context.Context, event SorobanEvent, cause error) error {
+			return db.RecordFailedEvent(ctx, event.ID, event.ContractID, event.Ledger, event.Topic, event.Value, cause.Error())
+		},
 	}
 	l.getLedgerHashFn = l.getLedgerHash
 	l.handleEventFn = l.handleEvent
@@ -667,7 +675,19 @@ func (l *EventListener) pollEventsRange(ctx context.Context, startLedger, endLed
 			// Once an event has entered processing, cancellation only stops new
 			// polls; the transaction and webhook enqueue may finish atomically.
 			if err := l.handleEventFn(context.WithoutCancel(ctx), sorobanEv); err != nil {
-				return startLedger, fmt.Errorf("handle event %s: %w", sorobanEv.ID, err)
+				if !errors.Is(err, errPermanentEvent) {
+					return startLedger, fmt.Errorf("handle event %s: %w", sorobanEv.ID, err)
+				}
+				if l.quarantineEventFn == nil {
+					return startLedger, fmt.Errorf("quarantine permanent event %s: quarantine handler is not configured", sorobanEv.ID)
+				}
+				if err := l.quarantineEventFn(context.WithoutCancel(ctx), sorobanEv, err); err != nil {
+					return startLedger, fmt.Errorf("quarantine permanent event %s: %w", sorobanEv.ID, err)
+				}
+				slog.Error("Quarantined permanent event",
+					"eventId", sorobanEv.ID, "contractId", sorobanEv.ContractID,
+					"ledger", sorobanEv.Ledger, "error", err, "attempts", 1,
+					"quarantinedEvents", l.quarantinedEvents.Add(1))
 			}
 			if l.onBackfillProgress != nil {
 				l.onBackfillProgress(sorobanEv.Ledger)

@@ -81,6 +81,7 @@ func newTestEventListener(t *testing.T, cfgOverrides ...func(*config.Config)) *E
 	l.areEventsProcessedFn = func(_ context.Context, _ []string) (map[string]bool, error) {
 		return map[string]bool{}, nil
 	}
+	l.quarantineEventFn = func(context.Context, SorobanEvent, error) error { return nil }
 	return l
 }
 
@@ -233,6 +234,128 @@ func TestPollEvents_RPCErrorIsPropagated(t *testing.T) {
 
 	if _, err := l.pollEvents(context.Background(), 100); err == nil {
 		t.Fatal("expected error when RPC returns HTTP 500")
+	}
+}
+
+func TestHandleEvent_MalformedTopicIsPermanent(t *testing.T) {
+	l := newTestEventListener(t)
+
+	err := l.handleEvent(context.Background(), SorobanEvent{
+		ID:    "malformed-topic",
+		Topic: []string{"not-valid-xdr"},
+	})
+	if !errors.Is(err, errPermanentEvent) {
+		t.Fatalf("expected a permanent event error, got %v", err)
+	}
+}
+
+func TestPollEvents_TransientHandlerFailureIsReturned(t *testing.T) {
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		if method != "getEvents" {
+			t.Errorf("unexpected RPC method: %s", method)
+			return nil, http.StatusOK
+		}
+		return map[string]any{
+			"events":       []any{rpcEventFor("124-000001", "issuer_registered")},
+			"latestLedger": uint32(200),
+		}, http.StatusOK
+	})
+	l := newTestEventListener(t, func(c *config.Config) {
+		c.SorobanRPCURL = server.URL
+		c.RegistryContractID = "CABGWVIZFF62FG67ZGFEP67NEEY4WYTMFURDMFTKKNRDAFPKPOJDTN4C"
+	})
+	wantErr := errors.New("database unavailable")
+	l.handleEventFn = func(context.Context, SorobanEvent) error { return wantErr }
+	l.quarantineEventFn = func(context.Context, SorobanEvent, error) error {
+		t.Error("transient error must not be quarantined")
+		return nil
+	}
+
+	_, err := l.pollEvents(context.Background(), 100)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("pollEvents error = %v, want wrapped %v", err, wantErr)
+	}
+}
+
+func TestStart_QuarantinesMalformedEventAndAdvancesCheckpoint(t *testing.T) {
+	const (
+		malformedID    = "124-000002"
+		startLedger    = int32(100)
+		latestLedger   = int32(150)
+		wantCheckpoint = latestLedger - 3 + 1
+	)
+	events := []any{
+		rpcEventFor("124-000001", "issuer_registered"),
+		rpcEventFor(malformedID, "issuer_registered"),
+		rpcEventFor("124-000003", "issuer_registered"),
+	}
+	events[1].(map[string]any)["topic"] = []string{"not-valid-xdr"}
+
+	server := stubSorobanRPC(t, func(method string) (any, int) {
+		if method != "getEvents" {
+			t.Errorf("unexpected RPC method: %s", method)
+			return nil, http.StatusOK
+		}
+		return map[string]any{
+			"events":       events,
+			"latestLedger": uint32(latestLedger),
+		}, http.StatusOK
+	})
+
+	l := newTestEventListener(t, func(c *config.Config) {
+		c.SorobanRPCURL = server.URL
+		c.RegistryContractID = "CABGWVIZFF62FG67ZGFEP67NEEY4WYTMFURDMFTKKNRDAFPKPOJDTN4C"
+		c.IndexerPollIntervalMs = 10
+		c.IndexerConfirmationDepth = 3
+	})
+	l.getCheckpointFn = func(context.Context) (int32, error) { return startLedger, nil }
+	l.getFinalizedLedgerFn = func(context.Context) (int32, string, error) { return 0, "", nil }
+	l.getLedgerHashFn = func(context.Context, int32) (string, error) { return "ledger-hash", nil }
+	l.saveFinalizedLedgerFn = func(context.Context, int32, string) error { return nil }
+	l.recordLedgerRangeFn = nil
+	l.areEventsProcessedFn = func(_ context.Context, ids []string) (map[string]bool, error) {
+		return map[string]bool{}, nil
+	}
+
+	var handled []string
+	l.handleEventFn = func(_ context.Context, event SorobanEvent) error {
+		if event.ID == malformedID {
+			return permanentEvent(fmt.Errorf("invalid topic"))
+		}
+		handled = append(handled, event.ID)
+		return nil
+	}
+	var quarantined []string
+	l.quarantineEventFn = func(_ context.Context, event SorobanEvent, cause error) error {
+		if !errors.Is(cause, errPermanentEvent) {
+			t.Errorf("quarantine cause is not permanent: %v", cause)
+		}
+		quarantined = append(quarantined, event.ID)
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var checkpoint int32
+	l.upsertCheckpointFn = func(_ context.Context, ledger int32) error {
+		checkpoint = ledger
+		cancel()
+		return nil
+	}
+	if err := l.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	if checkpoint != wantCheckpoint {
+		t.Fatalf("checkpoint = %d, want %d", checkpoint, wantCheckpoint)
+	}
+	if got, want := strings.Join(handled, ","), "124-000001,124-000003"; got != want {
+		t.Errorf("handled events = %q, want %q", got, want)
+	}
+	if len(quarantined) != 1 || quarantined[0] != malformedID {
+		t.Errorf("quarantined events = %v, want [%s]", quarantined, malformedID)
+	}
+	if got := l.quarantinedEvents.Load(); got != 1 {
+		t.Errorf("quarantined event count = %d, want 1", got)
 	}
 }
 

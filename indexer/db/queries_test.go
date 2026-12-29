@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1455,5 +1456,52 @@ func TestGetIndexerWatermark(t *testing.T) {
 	}
 	if latest < 777 {
 		t.Fatalf("latest ledger=%d want >=777", latest)
+	}
+}
+
+func TestRecordFailedEventAndProcessedLookup(t *testing.T) {
+	skipIfNoDB(t)
+	ctx := context.Background()
+	eventID := fmt.Sprintf("failed-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		if Pool != nil {
+			_, _ = Pool.Exec(ctx, "DELETE FROM failed_events WHERE event_id = $1", eventID)
+		}
+	})
+
+	topic := []string{"create", "invoice-id"}
+	if err := RecordFailedEvent(ctx, eventID, "CCONTRACT", 456, topic, "raw-value", "invalid payload"); err != nil {
+		t.Fatalf("RecordFailedEvent: %v", err)
+	}
+	if err := RecordFailedEvent(ctx, eventID, "CCONTRACT", 456, topic, "raw-value", "still invalid"); err != nil {
+		t.Fatalf("RecordFailedEvent duplicate: %v", err)
+	}
+
+	var rawTopic []byte
+	var rawValue, errorText string
+	var attempts int
+	if err := Pool.QueryRow(ctx, `
+		SELECT raw_topic, raw_value, error_text, attempts
+		FROM failed_events WHERE event_id = $1
+	`, eventID).Scan(&rawTopic, &rawValue, &errorText, &attempts); err != nil {
+		t.Fatalf("read failed event: %v", err)
+	}
+	var gotTopic []string
+	if err := json.Unmarshal(rawTopic, &gotTopic); err != nil {
+		t.Fatalf("decode stored topic: %v", err)
+	}
+	if len(gotTopic) != len(topic) || gotTopic[0] != topic[0] || gotTopic[1] != topic[1] {
+		t.Errorf("stored topic = %v, want %v", gotTopic, topic)
+	}
+	if rawValue != "raw-value" || errorText != "still invalid" || attempts != 2 {
+		t.Errorf("stored failed event = (%q, %q, %d), want (%q, %q, 2)", rawValue, errorText, attempts, "raw-value", "still invalid")
+	}
+
+	processed, err := AreEventsProcessed(ctx, []string{eventID})
+	if err != nil {
+		t.Fatalf("AreEventsProcessed: %v", err)
+	}
+	if !processed[eventID] {
+		t.Error("failed event should be considered processed for deduplication")
 	}
 }

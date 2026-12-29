@@ -631,7 +631,11 @@ func AreEventsProcessed(ctx context.Context, ids []string) (map[string]bool, err
 		return processed, nil
 	}
 
-	rows, err := Pool.Query(ctx, `SELECT event_id FROM events_log WHERE event_id = ANY($1)`, ids)
+	rows, err := Pool.Query(ctx, `
+		SELECT event_id FROM events_log WHERE event_id = ANY($1)
+		UNION
+		SELECT event_id FROM failed_events WHERE event_id = ANY($1)
+	`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("queries: check processed events: %w", err)
 	}
