@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"trusttrove/indexer/api"
@@ -14,9 +15,28 @@ import (
 	"trusttrove/indexer/xdrutil"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/xdr"
 )
+
+type permanentEventError struct {
+	err error
+}
+
+func (e *permanentEventError) Error() string { return e.err.Error() }
+func (e *permanentEventError) Unwrap() error { return e.err }
+
+type transientEventError struct {
+	err error
+}
+
+func (e *transientEventError) Error() string { return e.err.Error() }
+func (e *transientEventError) Unwrap() error { return e.err }
+
+func permanentEventErrorf(format string, args ...any) error {
+	return &permanentEventError{err: fmt.Errorf(format, args...)}
+}
 
 // SyncPoolStats retrieves latest pool statistics from the contract on-chain and updates the database
 func SyncPoolStats(ctx context.Context, cfg *config.Config, serverKP *keypair.Full) error {
@@ -129,7 +149,7 @@ func (l *EventListener) handleInvoiceCreated(ctx context.Context, tx db.Querier,
 	var val xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Value, &val)
 	if err != nil {
-		return fmt.Errorf("parse value: %w", err)
+		return permanentEventErrorf("parse value: %w", err)
 	}
 
 	// Parse invoice struct/map fields
@@ -156,7 +176,7 @@ func (l *EventListener) handleInvoiceCreated(ctx context.Context, tx db.Querier,
 	}
 
 	if id == "" || issuer == "" || buyer == "" {
-		return fmt.Errorf("event value missing required invoice fields: id=%s, issuer=%s, buyer=%s", id, issuer, buyer)
+		return permanentEventErrorf("event value missing required invoice fields: id=%s, issuer=%s, buyer=%s", id, issuer, buyer)
 	}
 
 	dbInvoice := &db.DbInvoice{
@@ -189,20 +209,20 @@ func (l *EventListener) handleInvoiceCreated(ctx context.Context, tx db.Querier,
 func (l *EventListener) handleInvoiceListed(ctx context.Context, tx db.Querier, event SorobanEvent) error {
 	// Topic format: ["InvoiceListed" / "list_for_financing", invoice_id_bytes]
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for list event")
+		return permanentEventErrorf("invalid topic length for list event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
 	var val xdr.ScVal
 	err = xdr.SafeUnmarshalBase64(event.Value, &val)
 	if err != nil {
-		return fmt.Errorf("parse value: %w", err)
+		return permanentEventErrorf("parse value: %w", err)
 	}
 	discountBps := int(xdrutil.ParseU32(val))
 
@@ -218,20 +238,20 @@ func (l *EventListener) handleInvoiceListed(ctx context.Context, tx db.Querier, 
 func (l *EventListener) handleInvoiceFunded(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
 	// Topic format: ["InvoiceFunded" / "fund_invoice", invoice_id_bytes]
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for funded event")
+		return permanentEventErrorf("invalid topic length for funded event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
 	var val xdr.ScVal
 	err = xdr.SafeUnmarshalBase64(event.Value, &val)
 	if err != nil {
-		return fmt.Errorf("parse value: %w", err)
+		return permanentEventErrorf("parse value: %w", err)
 	}
 	fundedAmount := xdrutil.ParseU128(val)
 
@@ -249,13 +269,13 @@ func (l *EventListener) handleInvoiceFunded(ctx context.Context, tx db.Querier, 
 
 func (l *EventListener) handleInvoiceShipped(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for shipped event")
+		return permanentEventErrorf("invalid topic length for shipped event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
@@ -270,13 +290,13 @@ func (l *EventListener) handleInvoiceShipped(ctx context.Context, tx db.Querier,
 
 func (l *EventListener) handleDeliveryConfirmed(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for confirmed event")
+		return permanentEventErrorf("invalid topic length for confirmed event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
@@ -291,13 +311,13 @@ func (l *EventListener) handleDeliveryConfirmed(ctx context.Context, tx db.Queri
 
 func (l *EventListener) handleInvoiceRepaid(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for repaid event")
+		return permanentEventErrorf("invalid topic length for repaid event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
@@ -315,13 +335,13 @@ func (l *EventListener) handleInvoiceRepaid(ctx context.Context, tx db.Querier, 
 
 func (l *EventListener) handleInvoiceDefaulted(ctx context.Context, tx db.Querier, event SorobanEvent) error {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for default event")
+		return permanentEventErrorf("invalid topic length for default event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
@@ -341,13 +361,13 @@ func (l *EventListener) handleAttestationSubmitted(ctx context.Context, tx db.Qu
 	// Topic format: ["AttestationSubmitted" / "submit_attestation", invoice_id_bytes, agent_id_symbol]
 	// Value: risk_score (u32)
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for attestation event")
+		return permanentEventErrorf("invalid topic length for attestation event")
 	}
 
 	var idVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal)
 	if err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 
@@ -383,25 +403,25 @@ func (l *EventListener) handleAttestationSubmitted(ctx context.Context, tx db.Qu
 // Value: evidence_hash (BytesN<32>).
 func (l *EventListener) handleDeliveryEvidenceRecorded(ctx context.Context, tx db.Querier, event SorobanEvent) error {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for delivery evidence event")
+		return permanentEventErrorf("invalid topic length for delivery evidence event")
 	}
 
 	var idVal xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal); err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 	if invoiceID == "" {
-		return fmt.Errorf("delivery evidence event: topic invoice_id is not bytes")
+		return permanentEventErrorf("delivery evidence event: topic invoice_id is not bytes")
 	}
 
 	var val xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
-		return fmt.Errorf("parse delivery evidence hash: %w", err)
+		return permanentEventErrorf("parse delivery evidence hash: %w", err)
 	}
 	evidenceHash := xdrutil.ParseBytes(val)
 	if evidenceHash == "" {
-		return fmt.Errorf("delivery evidence event: value is not a byte hash")
+		return permanentEventErrorf("delivery evidence event: value is not a byte hash")
 	}
 
 	if err := db.UpdateInvoiceDeliveryEvidence(ctx, tx, invoiceID, evidenceHash); err != nil {
@@ -417,16 +437,16 @@ func (l *EventListener) handleDeliveryEvidenceRecorded(ctx context.Context, tx d
 // Value: () (void).
 func (l *EventListener) handleBuyerListingAcknowledged(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64) error {
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for buyer listing acknowledgement event")
+		return permanentEventErrorf("invalid topic length for buyer listing acknowledgement event")
 	}
 
 	var idVal xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &idVal); err != nil {
-		return fmt.Errorf("parse topic invoice_id: %w", err)
+		return permanentEventErrorf("parse topic invoice_id: %w", err)
 	}
 	invoiceID := xdrutil.ParseBytes(idVal)
 	if invoiceID == "" {
-		return fmt.Errorf("buyer listing acknowledgement event: topic invoice_id is not bytes")
+		return permanentEventErrorf("buyer listing acknowledgement event: topic invoice_id is not bytes")
 	}
 
 	if err := db.UpdateInvoiceBuyerAcknowledged(ctx, tx, invoiceID, ledgerClosedAt); err != nil {
@@ -440,16 +460,16 @@ func (l *EventListener) handleBuyerListingAcknowledged(ctx context.Context, tx d
 func (l *EventListener) handleRegistrationEvent(ctx context.Context, tx db.Querier, event SorobanEvent, ledgerClosedAt int64, eventName string) error {
 	// Topic format: ["issuer_registered" / "buyer_registered", account_address]
 	if len(event.Topic) < 2 {
-		return fmt.Errorf("invalid topic length for registration event")
+		return permanentEventErrorf("invalid topic length for registration event")
 	}
 
 	var addrVal xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &addrVal); err != nil {
-		return fmt.Errorf("parse registration address topic: %w", err)
+		return permanentEventErrorf("parse registration address topic: %w", err)
 	}
 	address := xdrutil.ParseAddress(addrVal)
 	if address == "" {
-		return fmt.Errorf("registration event value: topic address is not a valid address")
+		return permanentEventErrorf("registration event value: topic address is not a valid address")
 	}
 
 	logData := map[string]interface{}{
@@ -515,7 +535,7 @@ func (l *EventListener) handlePoolWithdrawal(event SorobanEvent, logData map[str
 func (l *EventListener) handlePoolYieldDistributed(event SorobanEvent, logData map[string]interface{}) error {
 	var val xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
-		return fmt.Errorf("parse pool yield value: %w", err)
+		return permanentEventErrorf("parse pool yield value: %w", err)
 	}
 	amount, yieldAmount := parseU128Pair(val)
 	logData["amount"] = amount
@@ -540,7 +560,7 @@ func (l *EventListener) handlePoolYieldDistributed(event SorobanEvent, logData m
 func (l *EventListener) handlePoolDefault(event SorobanEvent, logData map[string]interface{}) error {
 	var val xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
-		return fmt.Errorf("parse pool default value: %w", err)
+		return permanentEventErrorf("parse pool default value: %w", err)
 	}
 	loss, _ := parseU128Pair(val)
 	logData["amount"] = loss
@@ -553,19 +573,19 @@ func (l *EventListener) handlePoolDefault(event SorobanEvent, logData map[string
 // (amount, shares issued/burned).
 func parsePoolLPEvent(event SorobanEvent, kind string) (account, amount, shares string, err error) {
 	if len(event.Topic) < 2 {
-		return "", "", "", fmt.Errorf("invalid topic length for pool %s event", kind)
+		return "", "", "", permanentEventErrorf("invalid topic length for pool %s event", kind)
 	}
 	var addrVal xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Topic[1], &addrVal); err != nil {
-		return "", "", "", fmt.Errorf("parse pool %s lp topic: %w", kind, err)
+		return "", "", "", permanentEventErrorf("parse pool %s lp topic: %w", kind, err)
 	}
 	account = xdrutil.ParseAddress(addrVal)
 	if account == "" {
-		return "", "", "", fmt.Errorf("pool %s event: topic lp address is not a valid address", kind)
+		return "", "", "", permanentEventErrorf("pool %s event: topic lp address is not a valid address", kind)
 	}
 	var val xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(event.Value, &val); err != nil {
-		return "", "", "", fmt.Errorf("parse pool %s value: %w", kind, err)
+		return "", "", "", permanentEventErrorf("parse pool %s value: %w", kind, err)
 	}
 	amount, shares = parseU128Pair(val)
 	return account, amount, shares, nil
@@ -627,16 +647,16 @@ func (l *EventListener) resolveLedgerClosedAt(ctx context.Context, event Soroban
 // poller retries the ledger instead of advancing past a half-processed event.
 func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) error {
 	if len(event.Topic) == 0 {
-		return fmt.Errorf("event topic is empty")
+		return permanentEventErrorf("event topic is empty")
 	}
 
 	var topicVal xdr.ScVal
 	err := xdr.SafeUnmarshalBase64(event.Topic[0], &topicVal)
 	if err != nil {
-		return fmt.Errorf("parse first topic: %w", err)
+		return permanentEventErrorf("parse first topic: %w", err)
 	}
 	if topicVal.Sym == nil {
-		return fmt.Errorf("first topic is not a symbol")
+		return permanentEventErrorf("first topic is not a symbol")
 	}
 	eventName := string(*topicVal.Sym)
 
@@ -757,7 +777,15 @@ func (l *EventListener) handleEvent(ctx context.Context, event SorobanEvent) err
 		if errors.Is(err, db.ErrInvoiceNotFound) {
 			slog.Warn("Invoice event references an unknown invoice; retrying", "eventId", event.ID, "event", eventName, "error", err)
 		}
-		return err
+		var permanentErr *permanentEventError
+		if errors.As(err, &permanentErr) {
+			return err
+		}
+		var postgresErr *pgconn.PgError
+		if errors.As(err, &postgresErr) && strings.HasPrefix(postgresErr.Code, "23") {
+			return &permanentEventError{err: err}
+		}
+		return &transientEventError{err: err}
 	}
 	// Count only committed events so a rolled-back transaction is never
 	// reported as indexed.

@@ -2,6 +2,7 @@ package listener
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -168,6 +169,8 @@ type EventListener struct {
 	recordLedgerRangeFn        func(ctx context.Context, start, end int32) error
 	areEventsProcessedFn       func(context.Context, []string) (map[string]bool, error)
 	getLedgerHashFn            func(context.Context, int32) (string, error)
+	recordFailedEventFn        func(context.Context, SorobanEvent, string) error
+	countFailedEventsFn        func(context.Context) (int64, error)
 
 	// handleEventFn applies one event. It defaults to handleEvent; tests
 	// override it to exercise poll-loop bookkeeping (event de-duplication,
@@ -218,6 +221,10 @@ func NewEventListener(cfg *config.Config, health *api.ListenerHealth, dispatcher
 		saveFinalizedLedgerFn:      db.UpsertFinalizedLedger,
 		recordLedgerRangeFn:        db.RecordLedgerRange,
 		areEventsProcessedFn:       db.AreEventsProcessed,
+		recordFailedEventFn: func(ctx context.Context, event SorobanEvent, failure string) error {
+			return db.RecordFailedEvent(ctx, event.ID, event.ContractID, event.Ledger, event.Topic, event.Value, failure)
+		},
+		countFailedEventsFn: db.CountFailedEvents,
 	}
 	l.getLedgerHashFn = l.getLedgerHash
 	l.handleEventFn = l.handleEvent
@@ -667,7 +674,32 @@ func (l *EventListener) pollEventsRange(ctx context.Context, startLedger, endLed
 			// Once an event has entered processing, cancellation only stops new
 			// polls; the transaction and webhook enqueue may finish atomically.
 			if err := l.handleEventFn(context.WithoutCancel(ctx), sorobanEv); err != nil {
-				return startLedger, fmt.Errorf("handle event %s: %w", sorobanEv.ID, err)
+				if ctx.Err() != nil {
+					return startLedger, fmt.Errorf("poll cancelled while handling event %s: %w", sorobanEv.ID, ctx.Err())
+				}
+				var permanentErr *permanentEventError
+				if !errors.As(err, &permanentErr) {
+					return startLedger, fmt.Errorf("handle event %s: %w", sorobanEv.ID, err)
+				}
+				if l.recordFailedEventFn == nil {
+					return startLedger, fmt.Errorf("quarantine permanent event %s: failed-event storage is not configured", sorobanEv.ID)
+				}
+				if err := l.recordFailedEventFn(ctx, sorobanEv, permanentErr.Error()); err != nil {
+					return startLedger, fmt.Errorf("quarantine permanent event %s: %w", sorobanEv.ID, err)
+				}
+				if l.countFailedEventsFn == nil {
+					return startLedger, fmt.Errorf("count quarantined events: failed-event count is not configured")
+				}
+				failedCount, err := l.countFailedEventsFn(ctx)
+				if err != nil {
+					return startLedger, fmt.Errorf("count quarantined events: %w", err)
+				}
+				slog.Error("Quarantined permanently invalid event",
+					"eventId", sorobanEv.ID,
+					"contract", sorobanEv.ContractID,
+					"ledger", sorobanEv.Ledger,
+					"error", permanentErr,
+					"failedEventCount", failedCount)
 			}
 			if l.onBackfillProgress != nil {
 				l.onBackfillProgress(sorobanEv.Ledger)
