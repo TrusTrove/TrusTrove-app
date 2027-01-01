@@ -6,6 +6,10 @@ import { InvoiceClient } from "@trusttrove/sdk";
 import { useWalletStore } from "@/store/wallet";
 import { signTransaction } from "@stellar/freighter-api";
 
+vi.mock("@stellar/freighter-api", () => ({
+  signTransaction: vi.fn().mockResolvedValue("signed-xdr"),
+}));
+
 // The supported-asset picker is backed by a react-query contract read; the
 // form tests exercise option handling with a deterministic list instead of a
 // Soroban RPC round trip. The contract-address-valued entry also lets the
@@ -417,6 +421,17 @@ describe("InvoiceForm Component Boundary Tests", () => {
         return {
           ok: true,
           status: 200,
+          json: async () => ({
+            invoice_id: "inv-asset",
+            transaction: "unsigned-xdr",
+            network_passphrase: "Test SDF Network ; September 2015",
+          }),
+        };
+      }
+      if (String(url).endsWith("/invoices/submit") && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 201,
           json: async () => ({
             invoice_id: "inv-asset",
             transaction_hash: "0xhash",

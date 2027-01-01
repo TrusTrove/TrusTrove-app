@@ -6,7 +6,6 @@ import { parseInvoiceResponse } from "@/lib/parsers";
 // lib/retry.ts, which deliberately has no imports, so this stays one-way.
 import { TRANSIENT_HTTP_STATUSES } from "@/lib/retry";
 import {
-  AssetType,
   Invoice,
   PoolStats,
   LPPosition,
