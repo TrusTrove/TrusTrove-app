@@ -484,7 +484,7 @@ describe("InvoiceForm Component Boundary Tests", () => {
     await waitFor(() => {
       expect(createBodies).toHaveLength(1);
     });
-    expect(createBodies[0].funding_asset).toBe(CONTRACT_ASSET);
+    expect(createBodies[0].asset).toBe(CONTRACT_ASSET);
     expect(createBodies[0].buyer).toBe(
       "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
     );

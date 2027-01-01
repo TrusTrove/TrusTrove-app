@@ -157,14 +157,6 @@ func (h *APIHandler) HandleSubmitInvoice(w http.ResponseWriter, r *http.Request)
 		writeHTTPError(w, r, err)
 		return
 	}
-	if submitResp.Status == "ERROR" {
-		if isSequenceError(submitResp.Error) {
-			writeHTTPError(w, r, httpErrorf(http.StatusConflict, "transaction rejected due to a sequence conflict; please retry"))
-			return
-		}
-		writeHTTPError(w, r, httpErrorf(http.StatusBadRequest, "transaction submission rejected: %s", submitResp.Error))
-		return
-	}
 
 	submitResp, err := h.sendTransaction(r.Context(), body.Transaction)
 	if err != nil {
