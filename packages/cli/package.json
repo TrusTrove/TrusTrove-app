@@ -21,7 +21,7 @@
     "pnpm": ">=10"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^13.3.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "@trusttrove/sdk": "workspace:*",
     "commander": "^13.1.0"
   },
